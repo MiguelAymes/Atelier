@@ -105,6 +105,7 @@ public actor LibraryRepository {
             guard try hash(destination) == digest else { throw LibraryError.invalidFile(source.lastPathComponent) }
             var width: Int?
             var height: Int?
+            var colorHexes: [String]? = nil
             if kind == .image, let imageSource = CGImageSourceCreateWithURL(destination as CFURL, nil) {
                 if let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any] {
                     width = properties[kCGImagePropertyPixelWidth] as? Int
@@ -116,13 +117,14 @@ public actor LibraryRepository {
                    let target = CGImageDestinationCreateWithURL(thumbnail as CFURL, UTType.png.identifier as CFString, 1, nil) {
                     CGImageDestinationAddImage(target, image, nil)
                     _ = CGImageDestinationFinalize(target)
+                    colorHexes = DominantColors.extract(from: image)
                 }
             }
             let asset = Asset(id: id, name: source.deletingPathExtension().lastPathComponent,
                 originalName: source.lastPathComponent, storedName: storedName, kind: kind,
                 byteCount: Int64(values.fileSize ?? 0), width: width, height: height, added: Date(),
                 tags: [], notes: "", rating: 0, isFavorite: false, isTrashed: false,
-                folderIDs: folderID.map { [$0] } ?? [], digest: digest)
+                folderIDs: folderID.map { [$0] } ?? [], digest: digest, colorHexes: colorHexes)
             try database.execute("INSERT INTO assets (id, digest, added, payload) VALUES (?, ?, ?, ?)",
                 values: [id.uuidString, digest, String(asset.added.timeIntervalSince1970), try payload(asset)])
             return .imported(asset)

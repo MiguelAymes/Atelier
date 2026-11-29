@@ -147,6 +147,31 @@ final class LibraryModel {
             appearance = automationSettings
         } catch { errorMessage = error.localizedDescription }
         isLoading = false
+        backfillColors()
+    }
+
+    /// Extracts swatch colors for images imported before color extraction
+    /// existed, using their stored thumbnails. Runs quietly off the main
+    /// actor and only fills assets that have no colors yet.
+    private func backfillColors() {
+        let pending = assets.filter { $0.kind == .image && ($0.colorHexes ?? []).isEmpty }
+        guard !pending.isEmpty else { return }
+        Task { [weak self] in
+            var changed = 0
+            for asset in pending {
+                guard let self else { return }
+                let url = self.repository.thumbnailURL(for: asset)
+                let hexes = await Task.detached(priority: .utility) { DominantColors.extract(fromFile: url) }.value
+                guard var current = self.assets.first(where: { $0.id == asset.id }),
+                      (current.colorHexes ?? []).isEmpty, !hexes.isEmpty else { continue }
+                current.colorHexes = hexes
+                self.update(current)
+                changed += 1
+            }
+            if changed > 0, let self {
+                self.status = "Extracted swatch colors from \(changed) \(changed == 1 ? "image" : "images")."
+            }
+        }
     }
 
     func chooseImport() {

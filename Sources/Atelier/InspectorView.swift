@@ -133,6 +133,19 @@ struct AssetInspector: View {
                         ForEach(model.categories, id: \.self) { category in Text(category).tag(category) }
                     }.labelsHidden()
                 }
+                if let hexes = asset.colorHexes, !hexes.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        EyebrowLabel("COLORS")
+                        HStack(spacing: 7) {
+                            ForEach(hexes, id: \.self) { hex in
+                                Circle().fill(Color(hex: hex)).frame(width: 17, height: 17)
+                                    .overlay(Circle().stroke(palette.line))
+                                    .help("Dominant color \(hex)")
+                            }
+                        }
+                        Text("Up to six dominant colors, chosen for contrast.").font(.system(size: 9)).foregroundStyle(palette.secondary)
+                    }
+                }
                 VStack(alignment: .leading, spacing: 10) {
                     EyebrowLabel("DESCRIPTION")
                     TextField("A description will appear after analysis", text: $descriptionText, axis: .vertical)
@@ -156,6 +169,20 @@ struct AssetInspector: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     EyebrowLabel("TAGS")
+                    if !asset.tags.isEmpty {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 6)], alignment: .leading, spacing: 6) {
+                            ForEach(asset.tags.sorted(), id: \.self) { tag in
+                                Button { model.navigate(.tag(tag)) } label: {
+                                    Text(tag).lineLimit(1).truncationMode(.middle).font(.system(size: 10))
+                                        .padding(.horizontal, 8).padding(.vertical, 3)
+                                        .background(tagChipBackground(tag), in: Capsule())
+                                }
+                                .buttonStyle(.plain).foregroundStyle(palette.ink)
+                                .help("Show assets tagged “\(tag)”")
+                                .accessibilityLabel("Filter by tag \(tag)")
+                            }
+                        }
+                    }
                     TextField("Add tags, separated by commas", text: $tags, axis: .vertical)
                         .font(.system(size: 11)).lineLimit(2...5).textFieldStyle(.plain)
                         .focused($focusedField, equals: .tags).onSubmit { commit(.tags) }
@@ -232,6 +259,11 @@ struct AssetInspector: View {
         .onChange(of: asset.descriptionText) { _, value in if focusedField != .caption { descriptionText = value ?? "" } }
         .onChange(of: asset.name) { _, value in if focusedField != .name { name = value } }
         .onChange(of: asset.notes) { _, value in if focusedField != .notes { notes = value } }
+    }
+
+    private func tagChipBackground(_ tag: String) -> Color {
+        if case .tag(let active) = model.scope, active == tag { return palette.accent.opacity(0.28) }
+        return palette.selected.opacity(0.6)
     }
 
     private func property(_ label: String, value: String) -> some View {

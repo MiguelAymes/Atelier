@@ -35,6 +35,7 @@ public struct Asset: Codable, Identifiable, Hashable, Sendable {
     public let digest: String
     public var descriptionText: String? = nil
     public var category: String? = nil
+    public var colorHexes: [String]? = nil
     public var analysis: AssetAnalysis? = nil
     public var analysisError: String? = nil
 
