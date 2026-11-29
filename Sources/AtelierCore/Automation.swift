@@ -26,6 +26,7 @@ public struct AutomationSettings: Codable, Equatable, Sendable {
     public var categories = Self.defaultCategories
     public var categoryOrder: [String]? = nil
     public var colorSchemeName: String? = nil
+    public var backgroundHex: String? = nil
     public var accentHex: String? = nil
     public var textHex: String? = nil
     public var apiConnections: [String: APIConnectionSettings]? = nil
