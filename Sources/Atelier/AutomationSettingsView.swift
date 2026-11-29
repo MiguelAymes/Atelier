@@ -104,7 +104,7 @@ struct AutomationSettingsView: View {
                             .scrollContentBackground(.hidden)
                             .frame(height: 100)
                             .padding(.horizontal, 7).padding(.vertical, 5)
-                            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 6))
+                            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
                             .overlay(alignment: .topLeading) {
                                 if draft.customInstructions.isEmpty {
                                     Text("What should the model focus on?")
@@ -125,7 +125,7 @@ struct AutomationSettingsView: View {
                         .scrollContentBackground(.hidden)
                         .frame(height: 70)
                         .padding(.horizontal, 7).padding(.vertical, 5)
-                        .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 6))
+                        .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
                         .overlay(alignment: .topLeading) {
                             if (draft.namingInstructions ?? "").isEmpty {
                                 Text("For example: Use 2–6 words, emphasizing the subject and style.")
@@ -168,7 +168,7 @@ struct AutomationSettingsView: View {
                                 Button { requestDelete(row) } label: {
                                     Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
                                 }
-                                .buttonStyle(.plain).foregroundStyle(palette.secondary)
+                                .buttonStyle(PressScale()).foregroundStyle(palette.secondary)
                                 .frame(width: 20, height: 20).contentShape(Rectangle())
                                 .help("Delete category")
                                 .accessibilityLabel("Delete category \(row.name)")
@@ -346,10 +346,10 @@ struct AutomationSettingsView: View {
     /// live through the existing appearance onChange chain.
     private func colorRow(title: String, description: String, defaultHex: String, selection: Binding<String?>) -> some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 4)
+            RoundedRectangle(cornerRadius: 5)
                 .fill(Color(hex: selection.wrappedValue ?? defaultHex))
                 .frame(width: 26, height: 18)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.line))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 11, weight: .medium))
                 Text(description).font(.system(size: 10)).foregroundStyle(palette.secondary)

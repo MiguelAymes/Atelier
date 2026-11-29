@@ -112,7 +112,7 @@ struct AssetInspector: View {
                                 Label(isSuggestingName ? "Suggesting…" : "Suggest with AI", systemImage: "sparkles")
                                     .font(.system(size: 10))
                             }
-                            .buttonStyle(.plain).foregroundStyle(palette.accent)
+                            .buttonStyle(PressScale()).foregroundStyle(palette.accent)
                             .disabled(isSuggestingName || model.isOrganizing)
                             .accessibilityLabel("Suggest image name with AI")
                         }
@@ -139,7 +139,7 @@ struct AssetInspector: View {
                         Spacer()
                         Button { model.mutate(asset.id) { $0.isFavorite.toggle() } } label: {
                             Image(systemName: asset.isFavorite ? "heart.fill" : "heart").font(.system(size: 15))
-                        }.buttonStyle(.plain).foregroundStyle(palette.accent)
+                        }.buttonStyle(PressScale()).foregroundStyle(palette.accent)
                             .help(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites")
                             .accessibilityLabel(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites")
                     }
@@ -178,7 +178,7 @@ struct AssetInspector: View {
                                         .overlay(Circle().stroke(model.colorFilterHex == hex ? palette.accent : palette.line,
                                             lineWidth: model.colorFilterHex == hex ? 2 : 1))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(PressScale())
                                 .help("Show images with this color (accuracy \(model.colorAccuracy))")
                                 .accessibilityLabel("Filter by color \(hex)")
                             }
@@ -203,7 +203,7 @@ struct AssetInspector: View {
                             Button { model.mutate(asset.id) { $0.rating = $0.rating == rating ? 0 : rating } } label: {
                                 Image(systemName: asset.rating >= rating ? "star.fill" : "star")
                                     .font(.system(size: 14)).foregroundStyle(asset.rating >= rating ? palette.accent : palette.secondary.opacity(0.6))
-                            }.buttonStyle(.plain).accessibilityLabel("\(rating) stars").help("Rate \(rating) stars; click again to clear")
+                            }.buttonStyle(PressScale()).accessibilityLabel("\(rating) stars").help("Rate \(rating) stars; click again to clear")
                         }
                     }
                 }
@@ -217,7 +217,7 @@ struct AssetInspector: View {
                                         .padding(.horizontal, 8).padding(.vertical, 3)
                                         .background(tagChipBackground(tag), in: Capsule())
                                 }
-                                .buttonStyle(.plain).foregroundStyle(palette.ink)
+                                .buttonStyle(PressScale()).foregroundStyle(palette.ink)
                                 .help("Show assets tagged “\(tag)”")
                                 .accessibilityLabel("Filter by tag \(tag)")
                             }
@@ -251,7 +251,7 @@ struct AssetInspector: View {
                             Spacer()
                             Button { model.mutate(asset.id) { $0.folderIDs.remove(folder.id) } } label: {
                                 Image(systemName: "xmark").font(.system(size: 9)).foregroundStyle(palette.secondary)
-                            }.buttonStyle(.plain).help("Remove from \(folder.name)").accessibilityLabel("Remove from \(folder.name)")
+                            }.buttonStyle(PressScale()).help("Remove from \(folder.name)").accessibilityLabel("Remove from \(folder.name)")
                         }
                     }
                 }
@@ -285,7 +285,7 @@ struct AssetInspector: View {
                         } else {
                             Button { model.mutate(asset.id) { $0.isTrashed = true }; model.selectedIDs = [] } label: {
                                 Image(systemName: "trash")
-                            }.buttonStyle(.plain).foregroundStyle(palette.secondary).help("Move to Trash").accessibilityLabel("Move to Trash")
+                            }.buttonStyle(PressScale()).foregroundStyle(palette.secondary).help("Move to Trash").accessibilityLabel("Move to Trash")
                         }
                     }.font(.system(size: 10))
                 }
