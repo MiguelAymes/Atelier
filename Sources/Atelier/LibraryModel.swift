@@ -308,6 +308,23 @@ final class LibraryModel {
         appearance = settings
     }
 
+    /// After settings are saved, carries assets over to renamed categories
+    /// and clears deleted ones to Uncategorized.
+    func migrateCategories(renames: [String: String], deletions: [String]) {
+        guard !renames.isEmpty || !deletions.isEmpty else { return }
+        let deleted = Set(deletions)
+        var changed = 0
+        for id in assets.map(\.id) {
+            guard var asset = assets.first(where: { $0.id == id }), let category = asset.category else { continue }
+            if let renamed = renames[category] {
+                asset.category = renamed; changed += 1; update(asset)
+            } else if deleted.contains(category) {
+                asset.category = nil; changed += 1; update(asset)
+            }
+        }
+        if changed > 0 { status = "Updated categories on \(changed) \(changed == 1 ? "asset" : "assets")." }
+    }
+
     func organize(ids: [UUID]) {
         let eligible = Set(activeAssets.map(\.id))
         var queued = Set(analysisQueue)

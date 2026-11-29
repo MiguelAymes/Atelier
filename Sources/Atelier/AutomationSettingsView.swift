@@ -2,18 +2,27 @@ import SwiftUI
 import AtelierCore
 import UniformTypeIdentifiers
 
-struct CategoryReorderDelegate: DropDelegate {
-    let item: String
-    @Binding var categories: String
+/// One editable category row. `id` stays fixed while the name is edited, so
+/// the text field keeps focus; `original` is the configured category the row
+/// was opened with (nil for rows added this session) and drives the asset
+/// migration computed at save time.
+private struct CategoryRow: Identifiable {
+    let id = UUID()
+    var name: String
+    var original: String?
+}
+
+private struct CategoryReorderDelegate: DropDelegate {
+    let itemID: UUID
+    @Binding var rows: [CategoryRow]
     func dropEntered(info: DropInfo) {
         guard let source = info.itemProviders(for: [.text]).first else { return }
         source.loadObject(ofClass: NSString.self) { object, _ in
-            guard let sourceName = object as? String else { return }
+            guard let idString = object as? String, let sourceID = UUID(uuidString: idString) else { return }
             DispatchQueue.main.async {
-                var rows = categories.components(separatedBy: .newlines)
-                guard let from = rows.firstIndex(of: sourceName), let to = rows.firstIndex(of: item), from != to else { return }
-                rows.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
-                categories = rows.joined(separator: "\n")
+                guard let from = rows.firstIndex(where: { $0.id == sourceID }),
+                      let to = rows.firstIndex(where: { $0.id == itemID }), from != to else { return }
+                withAnimation { rows.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to) }
             }
         }
     }
@@ -24,8 +33,10 @@ struct AutomationSettingsView: View {
     let model: LibraryModel
     @Environment(\.dismiss) private var dismiss
     @State private var draft: AutomationSettings
-    @State private var categoryNames: String
+    @State private var categoryRows: [CategoryRow]
     @State private var newCategory = ""
+    @State private var categoryNotice = ""
+    @State private var pendingDeletion: CategoryRow?
     @State private var connectionStatus = ""
     @State private var checking = false
     @State private var saving = false
@@ -41,7 +52,7 @@ struct AutomationSettingsView: View {
     init(model: LibraryModel) {
         self.model = model
         _draft = State(initialValue: model.automationSettings)
-        _categoryNames = State(initialValue: model.automationSettings.validCategories.joined(separator: "\n"))
+        _categoryRows = State(initialValue: model.automationSettings.validCategories.map { CategoryRow(name: $0, original: $0) })
         _initialAppearance = State(initialValue: model.appearance)
     }
 
@@ -102,17 +113,52 @@ struct AutomationSettingsView: View {
                             .textFieldStyle(.plain).padding(9).background(palette.sidebar, in: RoundedRectangle(cornerRadius: 6))
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        EyebrowLabel("CATEGORIES · DRAG TO REORDER")
-                        ForEach(categoryNames.components(separatedBy: .newlines).filter { !$0.isEmpty }, id: \.self) { category in
-                            HStack { Image(systemName: "line.3.horizontal").foregroundStyle(.secondary); Text(category); Spacer() }
-                                .padding(7).background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 5))
-                                .onDrag { NSItemProvider(object: category as NSString) }
-                                .onDrop(of: [.text], delegate: CategoryReorderDelegate(item: category, categories: $categoryNames))
+                        EyebrowLabel("CATEGORIES · RENAME, DRAG, DELETE")
+                        ForEach($categoryRows) { $row in
+                            HStack(spacing: 8) {
+                                Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                                TextField("Category name", text: $row.name)
+                                    .textFieldStyle(.plain)
+                                    .onSubmit { commitRename($row) }
+                                Button { requestDelete(row) } label: {
+                                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                                }
+                                .buttonStyle(.plain).foregroundStyle(palette.secondary)
+                                .frame(width: 20, height: 20).contentShape(Rectangle())
+                                .help("Delete category")
+                                .accessibilityLabel("Delete category \(row.name)")
+                            }
+                            .padding(7).background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 5))
+                            .onDrag { NSItemProvider(object: row.id.uuidString as NSString) }
+                            .onDrop(of: [.text], delegate: CategoryReorderDelegate(itemID: row.id, rows: $categoryRows))
                         }
                         HStack { TextField("Add a category", text: $newCategory).textFieldStyle(.roundedBorder)
-                            Button("Add") { let value = newCategory.trimmingCharacters(in: .whitespacesAndNewlines); if !value.isEmpty { categoryNames += "\n\(value)"; newCategory = "" } } }
-                        Text("The model chooses from these categories. Uncertain results stay Uncategorized. You can change any result in the inspector.")
+                            Button("Add") {
+                                let value = newCategory.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !value.isEmpty else { return }
+                                if categoryRows.contains(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(value) == .orderedSame }) {
+                                    categoryNotice = "A category named “\(value)” already exists."
+                                } else {
+                                    categoryRows.append(CategoryRow(name: value, original: nil)); newCategory = ""; categoryNotice = ""
+                                }
+                            } }
+                        if !categoryNotice.isEmpty {
+                            Text(categoryNotice).font(.system(size: 10)).foregroundStyle(.red)
+                        }
+                        Text("The model chooses from these categories. Rename inline, drag to reorder, or delete. Saving moves assets from deleted categories to Uncategorized; renames carry their assets over.")
                             .font(.system(size: 10)).foregroundStyle(palette.secondary)
+                    }
+                    .alert("Delete category?", isPresented: Binding(
+                        get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
+                    )) {
+                        Button("Delete", role: .destructive) {
+                            if let pendingDeletion { categoryRows.removeAll { $0.id == pendingDeletion.id } }
+                            pendingDeletion = nil
+                        }
+                        Button("Cancel", role: .cancel) { pendingDeletion = nil }
+                    } message: {
+                        let name = pendingDeletion.map { $0.original ?? $0.name } ?? ""
+                        Text("“\(name)” is used by \(assetCount(for: name)) \(assetCount(for: name) == 1 ? "asset" : "assets"). Saving will move \(assetCount(for: name) == 1 ? "it" : "them") to Uncategorized.")
                     }
                     Text("Existing notes and hand-written descriptions are preserved. Organizing existing assets starts from the Organize menu.")
                         .font(.system(size: 10)).foregroundStyle(palette.secondary)
@@ -120,7 +166,13 @@ struct AutomationSettingsView: View {
             }.frame(maxHeight: 600)
             Divider()
             HStack {
-                Button("Restore default categories") { categoryNames = AutomationSettings.defaultCategories.joined(separator: "\n") }
+                Button("Restore default categories") {
+                    let existing = Set(categoryRows.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+                    for name in AutomationSettings.defaultCategories where !existing.contains(name.lowercased()) {
+                        categoryRows.append(CategoryRow(name: name, original: name))
+                    }
+                    categoryNotice = ""
+                }
                     .buttonStyle(.link).font(.system(size: 11))
                 Spacer()
                 Button("Cancel", role: .cancel) {
@@ -243,6 +295,45 @@ struct AutomationSettingsView: View {
         }
     }
 
+    private func assetCount(for category: String) -> Int {
+        model.assets.filter { $0.category == category }.count
+    }
+
+    /// Validates a renamed row on submit: trims, rejects empty and duplicate
+    /// names (case-insensitive, matching `validCategories`), reverting on rejection.
+    private func commitRename(_ row: Binding<CategoryRow>) {
+        let trimmed = row.wrappedValue.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clashes = categoryRows.contains {
+            $0.id != row.wrappedValue.id && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(trimmed) == .orderedSame
+        }
+        if trimmed.isEmpty {
+            if let original = row.wrappedValue.original {
+                row.wrappedValue.name = original
+                categoryNotice = "Category names can’t be empty."
+            } else {
+                categoryRows.removeAll { $0.id == row.wrappedValue.id }
+                categoryNotice = "Removed the empty category."
+            }
+        } else if clashes {
+            row.wrappedValue.name = row.wrappedValue.original ?? trimmed
+            categoryNotice = "A category named “\(trimmed)” already exists."
+        } else {
+            row.wrappedValue.name = trimmed
+            categoryNotice = ""
+        }
+    }
+
+    /// Deleting a configured category asks for confirmation only when assets
+    /// still carry its original name; those are the ones Save will move to
+    /// Uncategorized. Rows added this session have no assets to migrate.
+    private func requestDelete(_ row: CategoryRow) {
+        if let original = row.original, assetCount(for: original) > 0 {
+            pendingDeletion = row
+        } else {
+            categoryRows.removeAll { $0.id == row.id }
+        }
+    }
+
     private func refreshAccounts() async {
         do { accounts = try await ChatGPTAccounts.shared.accounts() }
         catch { connectionStatus = error.localizedDescription }
@@ -337,8 +428,29 @@ struct AutomationSettingsView: View {
             }
             saving = true
             savedAppearance = true
-            draft.categories = categoryNames.components(separatedBy: .newlines)
-            Task { await model.saveSettings(draft); saving = false; dismiss() }
+            var seen = Set<String>()
+            let finalNames = categoryRows.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && $0 != "Uncategorized" && seen.insert($0.lowercased()).inserted }
+                .map { String($0.prefix(80)) }
+            draft.categories = finalNames
+            // Configured categories from the opened settings that no row
+            // survives with are deletions; rows whose final name differs
+            // from their original are renames. Both migrate assets on save.
+            var renames: [String: String] = [:]
+            var presentOriginals = Set<String>()
+            for row in categoryRows {
+                guard let original = row.original else { continue }
+                let finalName = row.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !finalName.isEmpty, finalName != "Uncategorized" else { continue }
+                presentOriginals.insert(original)
+                if original != finalName { renames[original] = finalName }
+            }
+            let deletions = Set(model.automationSettings.validCategories).subtracting(presentOriginals)
+            Task {
+                await model.saveSettings(draft)
+                model.migrateCategories(renames: renames, deletions: Array(deletions))
+                saving = false; dismiss()
+            }
         } catch { connectionStatus = error.localizedDescription }
     }
 }
