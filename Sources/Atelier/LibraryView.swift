@@ -1,0 +1,572 @@
+import SwiftUI
+import AppKit
+import QuickLook
+import AtelierCore
+
+/// Theme colors derived from the saved appearance settings. Injected into the
+/// view tree as an environment value so every view re-renders when the
+/// appearance changes, including live previews from Organization Settings.
+struct Palette {
+    let dark: Bool
+    let canvas: Color
+    let sidebar: Color
+    let ink: Color
+    let secondary: Color
+    let accent: Color
+    let selected: Color
+    let line: Color
+
+    init(settings: AutomationSettings?, systemDark: Bool) {
+        switch settings?.colorSchemeName {
+        case "dark": dark = true
+        case "light": dark = false
+        default: dark = systemDark
+        }
+        canvas = Color(hex: dark ? "#202220" : "#F9F8F4")
+        sidebar = Color(hex: dark ? "#292C29" : "#F1EFEA")
+        let textHex = settings?.textHex ?? (dark ? "#ECEEEB" : "#2B302B")
+        let raw = textHex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let value = raw.count == 6 ? (UInt64(raw, radix: 16) ?? 0x2B302B) : 0x2B302B
+        let luminance = (Double((value >> 16) & 255) * 0.2126 + Double((value >> 8) & 255) * 0.7152 + Double(value & 255) * 0.0722) / 255
+        ink = dark && luminance < 0.55 ? Color(hex: "#ECEEEB") : Color(hex: textHex)
+        secondary = Color(hex: dark ? "#A6ADA5" : "#6E7069")
+        accent = Color(hex: settings?.accentHex ?? "#4C634D")
+        selected = Color(hex: dark ? "#39443A" : "#DCE3D5")
+        line = (dark ? Color.white : Color.black).opacity(0.12)
+    }
+}
+
+@MainActor extension Palette {
+    /// Resolves the "system" color scheme against the current macOS appearance.
+    init(settings: AutomationSettings?) {
+        self.init(settings: settings, systemDark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+    }
+}
+
+extension AutomationSettings {
+    /// The SwiftUI scheme matching the saved theme; nil follows macOS.
+    var colorScheme: ColorScheme? {
+        switch colorSchemeName {
+        case "dark": .dark
+        case "light": .light
+        default: nil
+        }
+    }
+}
+
+private struct PaletteKey: EnvironmentKey {
+    static let defaultValue = Palette(settings: nil, systemDark: false)
+}
+
+extension EnvironmentValues {
+    var palette: Palette {
+        get { self[PaletteKey.self] }
+        set { self[PaletteKey.self] = newValue }
+    }
+}
+
+struct EyebrowLabel: View {
+    let text: String
+    @Environment(\.palette) private var palette
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text).font(.system(size: 9, weight: .medium)).tracking(1.5).foregroundStyle(palette.secondary)
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        let raw = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let value = raw.count == 6 ? (UInt64(raw, radix: 16) ?? 0x4C634D) : 0x4C634D
+        self.init(.sRGB, red: Double((value >> 16) & 255)/255, green: Double((value >> 8) & 255)/255, blue: Double(value & 255)/255, opacity: 1)
+    }
+}
+
+struct LibraryView: View {
+    @Bindable var model: LibraryModel
+    @State private var isDropTarget = false
+    @State private var folderName = ""
+    @FocusState private var searchFocused: Bool
+    @FocusState private var gridFocused: Bool
+
+    /// Reading `model.appearance` here makes the whole window re-render the
+    /// moment the theme changes, and feeds the palette to every child view.
+    private var palette: Palette { Palette(settings: model.appearance) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 224)
+            Divider()
+            VStack(spacing: 0) {
+                header
+                Divider()
+                filters
+                selectionBar
+                grid
+                footer
+            }
+            .frame(maxWidth: .infinity)
+            if model.showInspector {
+                Divider()
+                InspectorView(model: model).frame(width: 282)
+            }
+        }
+        .background(palette.canvas)
+        .foregroundStyle(palette.ink)
+        .tint(palette.accent)
+        .environment(\.palette, palette)
+        .preferredColorScheme(model.appearance?.colorScheme)
+        .quickLookPreview($model.previewURL)
+        .alert("Something needs your attention", isPresented: Binding(
+            get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
+        )) { Button("OK") { model.errorMessage = nil } } message: { Text(model.errorMessage ?? "") }
+        .sheet(isPresented: $model.presentNewFolder) {
+            VStack(alignment: .leading, spacing: 20) {
+                Label("New folder", systemImage: "folder.badge.plus").font(.title2.weight(.medium))
+                Text("A home for a project, a style, or a passing obsession.").foregroundStyle(.secondary)
+                TextField("Folder name", text: $folderName).textFieldStyle(.roundedBorder)
+                    .onSubmit { createFolder() }
+                HStack {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { model.presentNewFolder = false }
+                    Button("Create folder") { createFolder() }.buttonStyle(.borderedProminent)
+                        .disabled(folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(28).frame(width: 420)
+        }
+        .sheet(isPresented: $model.presentAutomationSettings) { AutomationSettingsView(model: model) }
+        .background {
+            Button("Search") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden()
+        }
+        .onChange(of: model.scope) { _, _ in gridFocused = true }
+        .onChange(of: model.query) { _, _ in model.selectedIDs = [] }
+        .onChange(of: model.kind) { _, _ in model.selectedIDs = [] }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 11) {
+                Image(systemName: "square.stack.3d.up.fill").font(.system(size: 25, weight: .medium)).foregroundStyle(palette.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Atelier").font(.system(size: 24, weight: .medium, design: .serif)).tracking(-0.8)
+                    Text("A place for ideas").font(.system(size: 11)).foregroundStyle(palette.secondary)
+                }
+            }
+            .padding(.horizontal, 23).padding(.top, 48).padding(.bottom, 35)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    EyebrowLabel("LIBRARY").padding(.horizontal, 14).padding(.bottom, 9)
+                    navigationRow("All assets", symbol: "square.grid.2x2", scope: .all)
+                    navigationRow("Favorites", symbol: "heart", scope: .favorites)
+                    navigationRow("Recently added", symbol: "clock", scope: .recent)
+                    navigationRow("Untagged", symbol: "tag.slash", scope: .untagged)
+                    HStack {
+                        EyebrowLabel("CATEGORIES")
+                        Spacer()
+                        Button { model.presentAutomationSettings = true } label: { Image(systemName: "gearshape").font(.system(size: 12)) }
+                            .buttonStyle(.plain).accessibilityLabel("Settings: categories, AI, and appearance").disabled(model.isOrganizing)
+                    }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
+                    ForEach(model.categories, id: \.self) { category in
+                        if model.count(for: .category(category)) > 0 {
+                            navigationRow(category, symbol: "square.stack", scope: .category(category))
+                        }
+                    }
+                    if model.activeAssets.isEmpty {
+                        Text("Sorted as you collect").font(.system(size: 11)).foregroundStyle(palette.secondary)
+                            .padding(.horizontal, 14).padding(.vertical, 5)
+                    }
+                    HStack {
+                        EyebrowLabel("FOLDERS")
+                        Spacer()
+                        Button { folderName = ""; model.presentNewFolder = true } label: {
+                            Image(systemName: "plus").font(.system(size: 12, weight: .medium))
+                        }.buttonStyle(.plain).help("New folder · ⇧⌘N").accessibilityLabel("New folder")
+                    }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
+                    if model.folders.isEmpty {
+                        Button { model.presentNewFolder = true } label: {
+                            Label("Create your first folder", systemImage: "folder.badge.plus")
+                                .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                        }.buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 8)
+                    }
+                    ForEach(model.folders) { folder in
+                        navigationRow(folder.name, symbol: "folder", scope: .folder(folder.id))
+                            .dropDestination(for: URL.self) { urls, _ in
+                                guard !model.isImporting, !urls.isEmpty else { return false }
+                                Task { await model.importURLs(urls, into: folder.id) }
+                                return true
+                            }
+                    }
+                    if !model.tags.isEmpty {
+                        EyebrowLabel("TAGS").padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
+                        ForEach(model.tags, id: \.self) { tag in
+                            navigationRow(tag, symbol: "number", scope: .tag(tag))
+                        }
+                    }
+                }.padding(.horizontal, 12)
+            }.scrollIndicators(.hidden)
+            navigationRow("Trash", symbol: "trash", scope: .trash).padding(.horizontal, 12).padding(.bottom, 14)
+            Rectangle().fill(palette.line).frame(height: 1)
+            Button { NSWorkspace.shared.open(model.repository.root) } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "internaldrive").font(.system(size: 16))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("ON THIS MAC").font(.system(size: 9, weight: .semibold)).tracking(1.4)
+                        Text("\(model.assets.count) assets · \(ByteCountFormatter.string(fromByteCount: model.assets.reduce(0) { $0 + $1.byteCount }, countStyle: .file))")
+                            .font(.system(size: 10)).foregroundStyle(palette.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "arrow.up.right").font(.system(size: 10))
+                }.padding(22)
+            }.buttonStyle(.plain).help("Open library in Finder")
+        }.background(palette.sidebar)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 23) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.stack").font(.system(size: 10))
+                        Text("PERSONAL LIBRARY").tracking(1.6)
+                    }.font(.system(size: 9, weight: .medium)).foregroundStyle(palette.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(model.title).font(.system(size: 31, weight: .regular, design: .serif)).tracking(-0.7)
+                        Text(model.visibleAssets.count.formatted()).font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(palette.secondary)
+                    }
+                }
+                Spacer()
+                Menu {
+                    Button("Organize Selected Assets") { model.organize(ids: Array(model.selectedIDs)) }
+                        .disabled(model.selectedIDs.isEmpty || model.scope == .trash)
+                    Button("Organize Unprocessed Assets (\(model.unorganizedIDs.count))") { model.organize(ids: model.unorganizedIDs) }
+                        .disabled(model.unorganizedIDs.isEmpty)
+                    Button("Reanalyze Visible Assets (\(model.visibleAssets.count))") { model.organize(ids: model.visibleAssets.map(\.id)) }
+                        .disabled(model.visibleAssets.isEmpty || model.scope == .trash)
+                    Divider()
+                    Button("Organization Settings…") { model.presentAutomationSettings = true }.disabled(model.isOrganizing)
+                    if model.isOrganizing {
+                        Divider()
+                        Button("Stop Organization") { model.cancelOrganization() }
+                    }
+                } label: {
+                    Label(model.isOrganizing ? "Organizing…" : "Organize", systemImage: "sparkles")
+                        .font(.system(size: 11, weight: .medium))
+                }.menuStyle(.borderlessButton).fixedSize().padding(.trailing, 12)
+                Button { model.chooseImport() } label: {
+                    Label("Import assets", systemImage: "plus").font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 15).padding(.vertical, 10)
+                }.buttonStyle(.plain).foregroundStyle(palette.canvas).background(palette.accent, in: RoundedRectangle(cornerRadius: 6))
+                    .disabled(model.isImporting).help("Import files or folders · ⌘I")
+            }
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(palette.secondary)
+                TextField("Search assets, labels, and descriptions…", text: $model.query)
+                    .textFieldStyle(.plain).font(.system(size: 12)).focused($searchFocused)
+                if !model.query.isEmpty {
+                    Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(palette.secondary) }
+                        .buttonStyle(.plain).accessibilityLabel("Clear search")
+                } else {
+                    Text("⌘ F").font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 11)
+            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.line, lineWidth: 1))
+        }
+        .padding(.horizontal, 28).padding(.top, 46).padding(.bottom, 23)
+    }
+
+    private var filters: some View {
+        HStack(spacing: 4) {
+            filterButton("All", kind: nil)
+            ForEach([AssetKind.image, .video, .audio, .font, .document], id: \.self) { kind in
+                filterButton(kind == .image ? "Images" : kind == .audio ? "Audio" : kind.label + "s", kind: kind)
+            }
+            Spacer(minLength: 8)
+            Menu {
+                Picker("Sort by", selection: $model.sort) { ForEach(AssetSort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+            } label: { Image(systemName: "arrow.up.arrow.down").font(.system(size: 12)) }
+                .menuStyle(.borderlessButton).fixedSize().help("Sort assets").accessibilityLabel("Sort assets")
+            Button { model.showInspector.toggle() } label: {
+                Image(systemName: "sidebar.right").font(.system(size: 14))
+            }.buttonStyle(.plain).padding(.leading, 10).help("Toggle inspector · ⌥⌘I").accessibilityLabel("Toggle inspector")
+        }.padding(.horizontal, 25).padding(.vertical, 15)
+    }
+
+    private var grid: some View {
+        ZStack {
+            if model.isLoading { ProgressView("Opening library…") }
+            else if model.visibleAssets.isEmpty { emptyState }
+            else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
+                        ForEach(model.visibleAssets) { asset in
+                            AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id))
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) { model.selectedIDs = [asset.id]; model.preview(asset) }
+                                .onTapGesture { model.select(asset); gridFocused = true }
+                                .draggable(model.repository.fileURL(for: asset))
+                                .contextMenu { assetMenu(asset) }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("\(asset.name), \(asset.kind.label)\(model.selectedIDs.contains(asset.id) ? ", selected" : "")")
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction { model.select(asset); gridFocused = true }
+                                .accessibilityAction(named: "Preview") { model.preview(asset) }
+                        }
+                    }.padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 28)
+                }
+                .focusable().focused($gridFocused).focusEffectDisabled()
+                .onCommand(#selector(NSResponder.selectAll(_:))) { model.selectAllVisibleAssets() }
+                .onKeyPress(.space) { model.preview(); return .handled }
+                .onKeyPress(.return) { model.preview(); return .handled }
+                .onKeyPress(.escape) { model.selectedIDs = []; return .handled }
+                .onKeyPress(.rightArrow) { moveSelection(1); return .handled }
+                .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
+            }
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 10).fill(palette.selected.opacity(0.96))
+                    .overlay {
+                        VStack(spacing: 14) {
+                            Image(systemName: "square.and.arrow.down").font(.system(size: 36, weight: .light))
+                            Text("Drop to collect").font(.system(size: 27, design: .serif))
+                            Text("Your originals stay right where they are.").font(.system(size: 12))
+                        }.foregroundStyle(palette.accent)
+                    }.padding(18).allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !model.isImporting, !urls.isEmpty else { return false }
+            Task { await model.importURLs(urls) }
+            return true
+        } isTargeted: { isDropTarget = $0 }
+    }
+
+    private var selectionBar: some View {
+        HStack(spacing: 14) {
+            Button("Select all") { model.selectAllVisibleAssets(); gridFocused = true }
+                .disabled(model.visibleAssets.isEmpty)
+                .help("Select every asset in this view · ⌘A when the grid is focused")
+            Button("Select all images") { model.selectAllVisibleImages(); gridFocused = true }
+                .disabled(!model.visibleAssets.contains { $0.kind == .image })
+                .help("Select every image in the current collection and search results")
+            if !model.selectedIDs.isEmpty {
+                Button("Deselect") { model.deselectAll() }.foregroundStyle(palette.secondary)
+            }
+            Spacer(minLength: 8)
+            Text("\(model.selectedIDs.count.formatted()) selected")
+                .font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary)
+            if model.scope == .trash {
+                Button { model.restoreSelected() } label: { Label("Restore selected", systemImage: "arrow.uturn.backward") }
+                    .disabled(model.selectedIDs.isEmpty)
+            } else {
+                Button(role: .destructive) { model.trashSelected() } label: {
+                    Label("Move selected to Trash", systemImage: "trash")
+                }.disabled(model.selectedIDs.isEmpty)
+                    .help("Move every selected asset to recoverable Trash · ⌘Delete")
+            }
+        }
+        .buttonStyle(.borderless).font(.system(size: 11))
+        .padding(.horizontal, 28).padding(.vertical, 10)
+        .background(palette.sidebar.opacity(0.55))
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 18) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8).stroke(palette.line, lineWidth: 1).frame(width: 66, height: 80).rotationEffect(.degrees(-12)).offset(x: -15, y: 3)
+                RoundedRectangle(cornerRadius: 8).fill(palette.canvas).frame(width: 66, height: 80)
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.line, lineWidth: 1)).rotationEffect(.degrees(10)).offset(x: 12)
+                Image(systemName: model.scope == .trash ? "trash" : "photo.on.rectangle.angled")
+                    .font(.system(size: 27, weight: .ultraLight)).foregroundStyle(palette.accent)
+            }.frame(height: 100)
+            Text(emptyTitle).font(.system(size: 29, weight: .regular, design: .serif)).tracking(-0.6)
+            Text(emptyDescription).font(.system(size: 12)).foregroundStyle(palette.secondary)
+                .multilineTextAlignment(.center).lineSpacing(5).frame(maxWidth: 320)
+            if model.scope == .all && model.query.isEmpty && model.kind == nil {
+                Button("Choose files to import") { model.chooseImport() }
+                    .buttonStyle(.bordered).controlSize(.large).padding(.top, 6).disabled(model.isImporting)
+                Text("Or drop files and folders anywhere here").font(.system(size: 10)).foregroundStyle(palette.secondary)
+            } else if !model.query.isEmpty || model.kind != nil {
+                Button("Clear filters") { model.query = ""; model.kind = nil }.buttonStyle(.bordered)
+            }
+        }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var emptyTitle: String {
+        if !model.query.isEmpty || model.kind != nil { return "Nothing here just yet." }
+        switch model.scope {
+        case .all: return "A home for your next idea."
+        case .favorites: return "Keep the good ones close."
+        case .trash: return "Nothing left behind."
+        case .untagged: return "Everything has a label."
+        default: return "Room for inspiration."
+        }
+    }
+
+    private var emptyDescription: String {
+        if !model.query.isEmpty || model.kind != nil { return "Try a different search or clear your filters." }
+        switch model.scope {
+        case .all: return "Collect images, films, type, and little sparks of inspiration. Make them easy to find again."
+        case .favorites: return "Tap the heart on an asset to keep it in this collection."
+        case .trash: return "Assets you remove appear here. You can restore them whenever you need."
+        case .untagged: return "New assets without tags will appear here."
+        default: return "Import files or add assets to this collection from the inspector."
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            if model.isImporting { ProgressView(value: model.importProgress).progressViewStyle(.linear).tint(palette.accent) }
+            else if model.isOrganizing { ProgressView(value: model.organizingProgress).progressViewStyle(.linear).tint(palette.accent) }
+            Rectangle().fill(palette.line).frame(height: 1)
+            HStack(spacing: 8) {
+                Circle().fill(palette.accent.opacity(0.7)).frame(width: 5, height: 5)
+                Text(model.isImporting ? model.status : model.isOrganizing ? model.organizingStatus : model.selectedIDs.isEmpty ? model.status : "\(model.selectedIDs.count) selected · Space to preview")
+                    .font(.system(size: 10)).lineLimit(1).foregroundStyle(palette.secondary)
+                Spacer(minLength: 12)
+                if model.isOrganizing {
+                    Button { model.cancelOrganization() } label: { Image(systemName: "stop.circle").font(.system(size: 13)) }
+                        .buttonStyle(.plain).help("Stop organization").accessibilityLabel("Stop organization")
+                }
+                Image(systemName: "square.grid.3x3").font(.system(size: 10)).foregroundStyle(palette.secondary)
+                Slider(value: $model.thumbnailSize, in: 130...280).frame(width: 80).controlSize(.mini)
+                    .accessibilityLabel("Thumbnail size")
+            }.padding(.horizontal, 26).frame(height: 43)
+        }
+    }
+
+    private func navigationRow(_ label: String, symbol: String, scope: LibraryScope) -> some View {
+        Button { model.navigate(scope) } label: {
+            HStack(spacing: 11) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .regular)).frame(width: 17)
+                Text(label).font(.system(size: 12, weight: model.scope == scope ? .medium : .regular)).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(model.count(for: scope).formatted()).font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(palette.secondary)
+            }.padding(.horizontal, 13).padding(.vertical, 10)
+                .background(model.scope == scope ? palette.selected : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(label)
+    }
+
+    private func filterButton(_ text: String, kind: AssetKind?) -> some View {
+        Button { model.kind = kind } label: {
+            Text(text).font(.system(size: 11, weight: model.kind == kind ? .medium : .regular))
+                .foregroundStyle(model.kind == kind ? palette.ink : palette.secondary)
+                .padding(.horizontal, 9).padding(.vertical, 6)
+                .background(model.kind == kind ? palette.selected.opacity(0.65) : .clear, in: RoundedRectangle(cornerRadius: 4))
+        }.buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func assetMenu(_ asset: Asset) -> some View {
+        Button("Quick Look") { model.preview(asset) }
+        if !asset.isTrashed { Button("Generate Labels & Description") { model.organize(ids: [asset.id]) } }
+        Button(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites") { model.mutate(asset.id) { $0.isFavorite.toggle() } }
+        Button("Export Original…") { model.export(asset) }
+        Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.repository.fileURL(for: asset)]) }
+        if !model.folders.isEmpty {
+            Menu("Add to Folder") {
+                ForEach(model.folders) { folder in
+                    Button(folder.name) { model.mutate(asset.id) { $0.folderIDs.insert(folder.id) } }
+                }
+            }
+        }
+        Divider()
+        if asset.isTrashed {
+            Button("Restore") { model.mutate(asset.id) { $0.isTrashed = false } }
+        } else {
+            Button("Move to Trash", role: .destructive) { model.mutate(asset.id) { $0.isTrashed = true }; model.selectedIDs.remove(asset.id) }
+        }
+    }
+
+    private func createFolder() {
+        let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        model.presentNewFolder = false
+        folderName = ""
+        Task { await model.createFolder(name) }
+    }
+
+    private func moveSelection(_ offset: Int) {
+        let assets = model.visibleAssets
+        guard !assets.isEmpty else { return }
+        let current = assets.firstIndex { model.selectedIDs.contains($0.id) } ?? (offset > 0 ? -1 : assets.count)
+        model.selectedIDs = [assets[min(assets.count - 1, max(0, current + offset))].id]
+    }
+}
+
+struct AssetCard: View {
+    let asset: Asset
+    let repository: LibraryRepository
+    let selected: Bool
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ZStack(alignment: .bottomTrailing) {
+                ThumbnailView(asset: asset, repository: repository)
+                    .frame(maxWidth: .infinity).frame(height: 170)
+                    .background(palette.sidebar)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                if asset.kind != .image {
+                    Image(systemName: asset.kind.symbol).font(.system(size: 11))
+                        .padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4)).padding(8)
+                }
+                if asset.isFavorite {
+                    Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(palette.accent)
+                        .padding(6).background(palette.canvas, in: Circle()).padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
+            }
+            HStack(spacing: 6) {
+                Text(asset.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(asset.fileExtension).font(.system(size: 8, design: .monospaced)).foregroundStyle(palette.secondary)
+            }
+            HStack(spacing: 5) {
+                Text(asset.category.flatMap { $0 == "Uncategorized" ? nil : $0 } ?? asset.width.flatMap { width in asset.height.map { "\(width) × \($0)" } } ?? asset.kind.label)
+                Text("·")
+                Text(asset.sizeLabel)
+                Spacer(minLength: 0)
+            }.font(.system(size: 9)).foregroundStyle(palette.secondary).lineLimit(1)
+        }
+        .padding(7)
+        .background(selected ? palette.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? palette.accent.opacity(0.75) : .clear, lineWidth: 1.5))
+    }
+}
+
+struct ThumbnailView: View {
+    let asset: Asset
+    let repository: LibraryRepository
+    @State private var image: NSImage?
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                if let image {
+                    Image(nsImage: image).resizable().scaledToFit()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                } else {
+                    VStack(spacing: 12) {
+                        Image(systemName: asset.kind.symbol).font(.system(size: 34, weight: .ultraLight))
+                        Text(asset.fileExtension).font(.system(size: 10, design: .monospaced)).tracking(2)
+                    }.foregroundStyle(palette.secondary)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                }
+            }
+        }
+        .task(id: asset.id) {
+            image = NSImage(contentsOf: repository.thumbnailURL(for: asset))
+        }
+    }
+}

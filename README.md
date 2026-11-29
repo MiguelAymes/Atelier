@@ -1,0 +1,147 @@
+# Atelier
+
+A native macOS reference library inspired by Eagle's collect, organize, and browse workflow. Built with SwiftUI and AppKit, with SQLite metadata and a managed local file library. No third-party Swift dependencies. Local recognition needs no account; optional cloud providers require your own connection.
+
+## Open the app
+
+Open `dist/Atelier.app`. The current build targets Apple Silicon, macOS 14 or newer.
+
+## Included in v0.3.0
+
+- Import files or entire folders through the import panel or Finder drag and drop. Hidden files, symlinks, and package descendants are skipped on directory scans. Directory structure is flattened on import.
+- Image thumbnails with original dimensions; video, audio, font, and other document file types have type cards. Previews use macOS Quick Look and depend on installed system format support.
+- Adjustable grid, sorting by name, date or size, and search across names, labels, descriptions, categories, recognized text, and notes. Filters for images, videos, audio, fonts and documents.
+- Multiple folder memberships, comma-separated tags, notes, favorites and five-star ratings. Edits save automatically.
+- Recent, untagged and favorite collections. Recoverable Trash; originals remain in managed storage until restored. This version has no permanent delete action.
+- Visible **Select all**, **Select all images**, **Deselect**, and **Move selected to Trash** controls. Selection applies to the current collection, search, and type filters. Trash offers the same bulk selection with **Restore selected**.
+- Command-click and Shift-click selection, batch folder assignment and trash/restore.
+- Exact-content SHA-256 duplicate detection, including items already in Trash. Restore the existing item from Trash instead of reimporting it.
+- Original-file export and Finder reveal. Exports preserve the original bytes and original filename. Choose a new export filename if the destination already exists; existing files are never overwritten.
+
+## Appearance and category management (v0.4.0)
+
+- A settings button in the sidebar opens **Organization Settings**, which now gathers the AI provider, organization instructions, categories, and appearance in one place.
+- The category list in settings supports drag-to-reorder; the saved order drives the sidebar and the inspector's category picker. Add categories inline or restore the default set.
+- **Color theme**: System, Light, or Dark. System follows your macOS appearance. Theme changes preview live across the whole window—including the settings sheet—while you pick; **Save settings** persists them, and **Cancel** (or closing the sheet) reverts the preview. Appearance is stored per library in `Automation.json` alongside the other organization settings.
+- Custom **accent** and **text** hex colors. A text color whose brightness would be unreadable on a dark background falls back to the theme's ink color; everything else uses your value as entered.
+- All surfaces follow the theme, including the inspector's description/tags/notes fields, the asset thumbnail wells, and system-styled text fields and menus. (Earlier builds left several of these fixed to a light appearance.)
+
+## Automatic organization
+
+New imports are queued for the selected recognition engine automatically. Open **Organize → Organization Settings** to change the engine, instructions, category list, or automatic-import switch. Existing assets are not changed until you choose **Organize Unprocessed Assets** or **Organize Selected Assets** (⇧⌘O).
+
+The default engine is **Qwen2.5-VL 3B through Ollama**, an image-capable local model installed with the user's approval. Ollama must be running. The text-only Gemma2 model cannot read images and is rejected by the model check. The Ollama connection only uses `127.0.0.1:11434`; cloud-backed Ollama models are rejected. It submits a resized image or the first video frame to the local server, never to a remote AI API. No API key is required.
+
+**Built-in recognition** is an alternative that uses Apple Vision for subject labels and OCR, with conservative categories and a factual visual summary. It does not require Ollama. Custom instructions apply to the vision-language model, not Apple's classifier. Audio, font, and document files receive format-based labels, categories, and a file-properties description; audio is not transcribed and PDF contents are not summarized.
+
+Generated descriptions are separate from personal notes. Results and categories are editable. Reanalysis merges labels and refreshes descriptions/categories only if they are blank or still match the prior generated values. Hand-written descriptions and categories are preserved. Categories are constrained to the configured list, with **Uncategorized** as the fallback. Recognition can be wrong; review the results in the inspector.
+
+A serial background queue shows progress and supports stopping. Completed metadata is saved; cancellation does not delete assets. If a model connection is missing, unavailable, incompatible, unauthorized, or rate-limited, the batch stops with an actionable error instead of silently switching engines. Remaining assets can be retried. Organization is paused when quitting and pending work can be restarted using **Organize Unprocessed Assets**.
+
+Automation settings are saved per library in `Automation.json`. Existing v0.1 metadata decodes without a conversion or destructive migration. Quit an older running copy before opening this version.
+
+## Connect another AI provider
+
+Open **Organize → Organization Settings → AI provider**. Existing libraries keep their current local engine. Selecting a cloud provider does not grant image-upload permission automatically.
+
+### ChatGPT browser sign-in
+
+1. Choose **ChatGPT account** and click **Continue with ChatGPT**.
+2. Sign in and review Atelier’s identity and ChatGPT plan permissions in your system browser. The official flow registers Atelier with OpenAI; no API key or client secret is needed for eligible locally hosted app registrations.
+3. Return to Atelier. It verifies the signed identity token, loads the account’s model catalog, and lets you choose a model.
+4. Enable **Allow image previews and organization instructions to be sent to OpenAI**, then save settings.
+
+ChatGPT plan usage is subject to account eligibility, workspace policy, app limits, and provider availability. Signing in without plan permission does not enable inference. Account registration and an actual cloud inference request have **not** been completed by the agent on your behalf; you must complete the browser sign-in and consent yourself.
+
+The implementation follows OpenAI’s [locally hosted app guide](https://developers.openai.com/siwc/token-sharing-open-source), [registration contract](https://developers.openai.com/siwc/token-sharing-open-source/sign-in), and [models/inference contract](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference). It uses dynamic registration, a stable opaque host ID, PKCE S256, fresh state and nonce, an ephemeral IPv4 loopback callback bound only to `127.0.0.1`, and RS256 ID-token signature verification with OpenAI’s published keys. Issuer, client audience, expiration, nonce, and returning account identity are validated before credentials are saved.
+
+Each account/workspace registration retains its own issued client ID and credentials in Keychain. Add account creates a separate registration; reconnect reuses the existing one. Refreshes are serialized and rotated credentials are saved together. Sign out attempts token revocation, clears local tokens, and retains registration identity for reconnecting. When remote revocation cannot be confirmed, the app says so and you can disconnect Atelier in ChatGPT settings.
+
+Plan inference uses the public `https://api.openai.com/v1/responses` endpoint with `store:false` and `stream:true`. It avoids unsupported plan-route fields and requires a completed terminal stream event before saving any analysis result. The app does not read Codex/ChatGPT auth caches, browser cookies, passwords, chat history, or memories.
+
+### API keys
+
+Choose **OpenAI API**, **Claude API**, or **Compatible API**. Enter a developer API key and image-capable model ID. Keys are saved to macOS Keychain when you save settings; **Remove key** removes that provider/endpoint’s stored key. **Check connection** lists models without uploading an image or running paid inference; a successful listing alone does not verify image or structured-output support.
+
+For a compatible provider, enter its API base URL, including any `/v1` prefix. The service must support image input and JSON-schema Chat Completions. HTTPS is required except for loopback HTTP servers. Credentials are scoped to the selected provider and normalized base URL. Official OpenAI and Claude connections are pinned to their official API origins, HTTP redirects are refused, and API keys are excluded from URLs, analysis request bodies, library JSON, status text, and diagnostics.
+
+Enable the provider-specific image-processing toggle before organizing. Changing a custom endpoint requires consent for the new destination. Requests send resized JPEG previews (or the first video frame), custom instructions, and the category list; API usage may incur charges on the key owner’s account. Nonvisual file-property summaries remain local. No cloud provider is selected automatically as a fallback.
+
+Claude API access uses a Claude Console API key, optional workspace ID, and the Messages API. It does not offer Claude.ai subscription login in this third-party app, following Anthropic’s [authentication policy](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use). OpenAI API billing and ChatGPT plan usage are separate connection methods.
+
+## Shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| Import | ⌘I |
+| Organize selected assets | ⇧⌘O |
+| New folder | ⇧⌘N |
+| Search | ⌘F |
+| Preview | Space while grid is focused, or ⌘Y |
+| Previous / next asset | Left / right arrow while grid is focused |
+| Select all assets in the focused grid | ⌘A |
+| Select all assets in the current view (menu command) | ⇧⌘A |
+| Export original | ⇧⌘E |
+| Move selection to Trash | ⌘Delete |
+| Toggle inspector | ⌥⌘I |
+
+## Library and backups
+
+The default library is `~/Library/Application Support/Atelier/Library/`:
+
+```
+Library.sqlite         Metadata, tags, folders, and ratings
+Library.sqlite-wal     SQLite journal, when present
+Library.sqlite-shm     SQLite shared memory, when present
+Originals/             Managed copies of imported files
+Thumbnails/            Generated image previews
+Automation.json        Per-library automatic organization settings
+```
+
+Source files are copied, never moved or modified. Library filenames use UUIDs; original names are retained in metadata. Moving an item to Trash hides it without deleting the managed copy. Quit Atelier before backing up the **entire Library directory**. Do not copy only the SQLite file while the app is running. There is no cloud library synchronization or encryption of managed asset files. API keys and OAuth tokens are stored separately in macOS Keychain.
+
+For an isolated test library, launch the executable with `ATELIER_LIBRARY_PATH` set to an absolute directory.
+
+## Build and test
+
+Requires Apple's Command Line Tools with Swift 6.1+ and a macOS SDK. Full Xcode is optional.
+
+```sh
+cd /Users/Aymes/Atelier
+swift test --disable-sandbox
+bash scripts/build.sh
+open dist/Atelier.app
+```
+
+The build script creates a locally ad-hoc-signed `.app`. Distribution to other Macs requires Developer ID signing and notarization. `--disable-sandbox` avoids a nested SwiftPM manifest sandbox that is unavailable in this managed workspace; it does not change the host's filesystem restrictions.
+
+## Scope
+
+This is a working first version, not feature parity with Eagle. Browser capture, screenshots, clipboard image import, nested/renamable/deletable folders, saved custom smart folders, color/semantic search, video poster thumbnails, similarity search, and cloud sync are future work. Large-library performance has not been benchmarked. Metadata is loaded into memory for filtering and sorting; file hashing, copying and thumbnail generation run on a serial repository actor.
+
+The design is based on Eagle's public [interface documentation](https://en.eagle.cool/support/article/eagles-user-interface), [library model](https://en.eagle.cool/support/article/what-is-the-library), and [feature documentation](https://en.eagle.cool/support/desktop). The installed Eagle 4.0.0 ASAR and organization UI were also inspected. The reconstruction uses fresh Swift code; see [the evidence ledger](investigation/FINDINGS.md) for observations and limits.
+
+## Validation
+
+Verified on macOS 15.7.4, Apple Silicon, using Swift 6.1:
+
+- Thirteen passing unit tests cover backward-compatible metadata, preservation of personal edits, generated descriptions/categories, model response validation, per-library settings, and the original file operations: managed copies, library reopening, exact-content duplicates including Trash, metadata and folder persistence, trash restore, bounded image thumbnails, search, byte-exact export, refusal to overwrite an export destination, and rejection of symlinks/directories/blank folder names.
+- Two additional live inference tests passed: Apple Vision recognition and real Qwen2.5-VL image captioning/classification with persistence. Local-model first-load test took about 15 seconds.
+- The production app bundle compiles and is locally signed.
+- Native UI checks verified the initial three-pane window, file-panel import of a PNG, thumbnail and dimensions, editing a name and tags, and a real Quick Look preview. Import and metadata checks used a separate temporary library so test assets stay out of the main library.
+- The v0.2 interface was tested with a separate temporary library: a fresh import automatically generated labels and a description through Qwen2.5-VL, appeared in its generated category, and the category sidebar filtered the grid correctly.
+- Large libraries, Finder drag and drop, multi-selection, and individual Quick Look media codecs have not been exhaustively tested. AI results can be imperfect; a circular shape in the generated test icon was described as a moon, illustrating why descriptions and labels remain editable.
+
+### v0.2.1 batch selection verification
+
+Native UI checks used an isolated three-file library (two PNG images and one text document). Select all images selected exactly the two images; Move selected to Trash removed both together and left the document active. Select all plus Restore selected recovered the two images. With the grid focused, Command-A selected all three assets. The production library was cleared through the normal recoverable Trash workflow at the user’s request and verified to have zero active assets. No original files were permanently deleted. The rebuilt v0.2.1 app was opened with the new controls visible.
+
+### v0.3.0 connection verification
+
+All 25 tests passed in the native macOS test run, including Keychain storage/removal with synthetic credentials, a real loopback listener that rejects invalid state and accepts a valid callback, RSA-signed ID-token validation and rejection tests, PKCE, provider request formats, upload permission/endpoint isolation, incomplete-stream rejection, and the existing local inference and file-library tests. Native Security/Keychain/Network tests need access to macOS services; they can be blocked by a managed shell sandbox. Tests used generated images and synthetic credentials. No live cloud API key or ChatGPT account was used.
+
+The rebuilt settings interface was checked in an isolated preview app and library. Choosing ChatGPT account displayed Continue with ChatGPT, the account model controls, and an image-upload checkbox that was off by default. The preview was closed without saving changes or initiating account sign-in.
+
+### v0.4.0 theme rework
+
+Theme colors are now derived from one observable appearance setting and injected into the view tree, replacing the saved-settings-only palette that left system-styled controls and custom backgrounds disagreeing until Save. The full rebuild passes and all 25 tests pass. Live preview, save/cancel semantics, and complete light/dark coverage (including the inspector fields and thumbnail wells that were previously fixed to light backgrounds) still need a visual confirmation in the running app.

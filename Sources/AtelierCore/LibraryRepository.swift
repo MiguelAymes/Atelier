@@ -1,0 +1,164 @@
+import Foundation
+import CryptoKit
+import ImageIO
+import UniformTypeIdentifiers
+
+public actor LibraryRepository {
+    public nonisolated let root: URL
+    private let database: Database
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    public init(root: URL) throws {
+        self.root = root
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appendingPathComponent("Originals"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Thumbnails"), withIntermediateDirectories: true)
+        database = try Database(url: root.appendingPathComponent("Library.sqlite"))
+    }
+
+    public nonisolated func fileURL(for asset: Asset) -> URL {
+        root.appendingPathComponent("Originals").appendingPathComponent(asset.storedName)
+    }
+
+    public nonisolated func thumbnailURL(for asset: Asset) -> URL {
+        root.appendingPathComponent("Thumbnails").appendingPathComponent(asset.id.uuidString + ".png")
+    }
+
+    public func assets() throws -> [Asset] {
+        try database.rows("SELECT payload FROM assets ORDER BY added DESC").map { try decoder.decode(Asset.self, from: Data($0[0].utf8)) }
+    }
+
+    public func folders() throws -> [AssetFolder] {
+        try database.rows("SELECT id, name FROM folders ORDER BY name COLLATE NOCASE").compactMap {
+            guard let id = UUID(uuidString: $0[0]) else { return nil }
+            return AssetFolder(id: id, name: $0[1])
+        }
+    }
+
+    public func automationSettings() throws -> AutomationSettings {
+        let path = root.appendingPathComponent("Automation.json")
+        guard FileManager.default.fileExists(atPath: path.path) else { return AutomationSettings() }
+        return try decoder.decode(AutomationSettings.self, from: Data(contentsOf: path))
+    }
+
+    public func saveAutomationSettings(_ settings: AutomationSettings) throws {
+        try encoder.encode(settings).write(to: root.appendingPathComponent("Automation.json"), options: .atomic)
+    }
+
+    public func files(in directory: URL) throws -> [URL] {
+        var failure: (any Error)?
+        guard let enumerator = FileManager.default.enumerator(at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles, .skipsPackageDescendants],
+            errorHandler: { _, error in failure = error; return false }) else {
+            throw LibraryError.invalidFile(directory.lastPathComponent)
+        }
+        var files: [URL] = []
+        for case let child as URL in enumerator {
+            let info = try child.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            if info.isRegularFile == true && info.isSymbolicLink != true { files.append(child) }
+        }
+        if let failure { throw failure }
+        return files.sorted { $0.path < $1.path }
+    }
+
+    public func createFolder(name: String) throws -> AssetFolder {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw LibraryError.invalidFolder }
+        let folder = AssetFolder(name: name)
+        try database.execute("INSERT INTO folders (id, name) VALUES (?, ?)", values: [folder.id.uuidString, folder.name])
+        return folder
+    }
+
+    public func importFile(_ source: URL, folderID: UUID? = nil) throws -> ImportOutcome {
+        let access = source.startAccessingSecurityScopedResource()
+        defer { if access { source.stopAccessingSecurityScopedResource() } }
+        let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else { throw LibraryError.invalidFile(source.lastPathComponent) }
+
+        let digest = try hash(source)
+        if let row = try database.rows("SELECT payload FROM assets WHERE digest = ?", values: [digest]).first {
+            return .duplicate(try decoder.decode(Asset.self, from: Data(row[0].utf8)))
+        }
+        let id = UUID()
+        let ext = source.pathExtension
+        let storedName = id.uuidString + (ext.isEmpty ? "" : "." + ext)
+        let destination = root.appendingPathComponent("Originals").appendingPathComponent(storedName)
+        let thumbnail = root.appendingPathComponent("Thumbnails").appendingPathComponent(id.uuidString + ".png")
+        let type = UTType(filenameExtension: ext)
+        let suffix = ext.lowercased()
+        let kind: AssetKind
+        // Common formats remain usable when Launch Services is unavailable (for example in a test runner).
+        if ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "tiff", "tif", "bmp", "ico", "svg", "psd", "exr", "dng", "cr2", "cr3", "nef", "arw"].contains(suffix)
+            || type?.conforms(to: .image) == true { kind = .image }
+        else if ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpeg", "mpg"].contains(suffix)
+            || type?.conforms(to: .movie) == true { kind = .video }
+        else if ["mp3", "wav", "aif", "aiff", "m4a", "aac", "flac", "ogg", "opus"].contains(suffix)
+            || type?.conforms(to: .audio) == true { kind = .audio }
+        else if ["ttf", "otf", "woff", "woff2", "ttc"].contains(suffix) { kind = .font }
+        else { kind = .document }
+
+        do {
+            try FileManager.default.copyItem(at: source, to: destination)
+            // Hash the stored copy too: a source modified during import must not be indexed under the wrong digest.
+            guard try hash(destination) == digest else { throw LibraryError.invalidFile(source.lastPathComponent) }
+            var width: Int?
+            var height: Int?
+            if kind == .image, let imageSource = CGImageSourceCreateWithURL(destination as CFURL, nil) {
+                if let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any] {
+                    width = properties[kCGImagePropertyPixelWidth] as? Int
+                    height = properties[kCGImagePropertyPixelHeight] as? Int
+                }
+                let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 640, kCGImageSourceCreateThumbnailWithTransform: true]
+                if let image = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary),
+                   let target = CGImageDestinationCreateWithURL(thumbnail as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                    CGImageDestinationAddImage(target, image, nil)
+                    _ = CGImageDestinationFinalize(target)
+                }
+            }
+            let asset = Asset(id: id, name: source.deletingPathExtension().lastPathComponent,
+                originalName: source.lastPathComponent, storedName: storedName, kind: kind,
+                byteCount: Int64(values.fileSize ?? 0), width: width, height: height, added: Date(),
+                tags: [], notes: "", rating: 0, isFavorite: false, isTrashed: false,
+                folderIDs: folderID.map { [$0] } ?? [], digest: digest)
+            try database.execute("INSERT INTO assets (id, digest, added, payload) VALUES (?, ?, ?, ?)",
+                values: [id.uuidString, digest, String(asset.added.timeIntervalSince1970), try payload(asset)])
+            return .imported(asset)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            try? FileManager.default.removeItem(at: thumbnail)
+            throw error
+        }
+    }
+
+    public func update(_ asset: Asset) throws {
+        guard !(try database.rows("SELECT id FROM assets WHERE id = ?", values: [asset.id.uuidString])).isEmpty else {
+            throw LibraryError.missingAsset
+        }
+        var asset = asset
+        asset.rating = min(5, max(0, asset.rating))
+        asset.tags = Array(Set(asset.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }
+        try database.execute("UPDATE assets SET payload = ? WHERE id = ?", values: [try payload(asset), asset.id.uuidString])
+    }
+
+    public func export(_ asset: Asset, to destination: URL) throws {
+        // copyItem refuses to overwrite existing files, preserving anything already at the destination.
+        try FileManager.default.copyItem(at: fileURL(for: asset), to: destination)
+    }
+
+    private func payload(_ asset: Asset) throws -> String {
+        String(decoding: try encoder.encode(asset), as: UTF8.self)
+    }
+
+    private func hash(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty { hasher.update(data: data) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}

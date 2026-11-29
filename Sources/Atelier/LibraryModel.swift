@@ -1,0 +1,358 @@
+import AppKit
+import AtelierCore
+import Observation
+import UniformTypeIdentifiers
+
+enum LibraryScope: Hashable {
+    case all, favorites, recent, untagged, trash, folder(UUID), tag(String), category(String)
+}
+
+enum AssetSort: String, CaseIterable {
+    case newest = "Newest first", oldest = "Oldest first", name = "Name", size = "File size"
+}
+
+@MainActor @Observable
+final class LibraryModel {
+    var appearance: AutomationSettings?
+    let repository: LibraryRepository
+    var assets: [Asset] = []
+    var folders: [AssetFolder] = []
+    var scope: LibraryScope = .all
+    var query = ""
+    var kind: AssetKind?
+    var sort: AssetSort = .newest
+    var selectedIDs: Set<UUID> = []
+    var thumbnailSize: Double = 190
+    var showInspector = true
+    var isLoading = true
+    var isImporting = false
+    var importProgress = 0.0
+    var status = "Your ideas, in good company."
+    var errorMessage: String?
+    var previewURL: URL?
+    var presentNewFolder = false
+    var presentAutomationSettings = false
+    var automationSettings = AutomationSettings()
+    var isOrganizing = false
+    var organizingStatus = ""
+    var organizingProgress = 0.0
+    var processingID: UUID?
+    private let analyzer = AssetAnalyzer()
+    private var analysisQueue: [UUID] = []
+    private var analysisTask: Task<Void, Never>?
+    private var analysisTotal = 0
+    private var analysisCompleted = 0
+    private var automationSuspended = false
+    private var saveTask: Task<Void, Never>?
+
+    init(repository: LibraryRepository) { self.repository = repository }
+
+    var visibleAssets: [Asset] {
+        let result = assets.filter { asset in
+            let inScope: Bool
+            switch scope {
+            case .all: inScope = !asset.isTrashed
+            case .favorites: inScope = !asset.isTrashed && asset.isFavorite
+            case .recent: inScope = !asset.isTrashed && asset.added > Date().addingTimeInterval(-7 * 86400)
+            case .untagged: inScope = !asset.isTrashed && asset.tags.isEmpty
+            case .trash: inScope = asset.isTrashed
+            case .folder(let id): inScope = !asset.isTrashed && asset.folderIDs.contains(id)
+            case .tag(let tag): inScope = !asset.isTrashed && asset.tags.contains(tag)
+            case .category(let category): inScope = !asset.isTrashed && (asset.category ?? "Uncategorized") == category
+            }
+            return inScope && (kind == nil || asset.kind == kind) && asset.matches(query)
+        }
+        return result.sorted {
+            switch sort {
+            case .newest: $0.added > $1.added
+            case .oldest: $0.added < $1.added
+            case .name: $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            case .size: $0.byteCount > $1.byteCount
+            }
+        }
+    }
+
+    var selectedAsset: Asset? { assets.first { selectedIDs.contains($0.id) } }
+    var activeAssets: [Asset] { assets.filter { !$0.isTrashed } }
+    var tags: [String] { Array(Set(activeAssets.flatMap(\.tags))).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+    var categories: [String] {
+        let configured = automationSettings.validCategories
+        let observed = Set(activeAssets.compactMap(\.category)).subtracting(configured).subtracting(["Uncategorized"]).sorted()
+        let available = configured + observed + ["Uncategorized"]
+        guard let order = automationSettings.categoryOrder else { return available }
+        return order.filter { available.contains($0) } + available.filter { !order.contains($0) }
+    }
+    var unorganizedIDs: [UUID] { activeAssets.filter { $0.analysis == nil }.map(\.id) }
+    var title: String {
+        switch scope {
+        case .all: "All assets"
+        case .favorites: "Favorites"
+        case .recent: "Recently added"
+        case .untagged: "Untagged"
+        case .trash: "Trash"
+        case .folder(let id): folders.first { $0.id == id }?.name ?? "Folder"
+        case .tag(let tag): tag
+        case .category(let category): category
+        }
+    }
+
+    func count(for scope: LibraryScope) -> Int {
+        switch scope {
+        case .all: activeAssets.count
+        case .favorites: activeAssets.filter(\.isFavorite).count
+        case .recent: activeAssets.filter { $0.added > Date().addingTimeInterval(-7 * 86400) }.count
+        case .untagged: activeAssets.filter { $0.tags.isEmpty }.count
+        case .trash: assets.filter(\.isTrashed).count
+        case .folder(let id): activeAssets.filter { $0.folderIDs.contains(id) }.count
+        case .tag(let tag): activeAssets.filter { $0.tags.contains(tag) }.count
+        case .category(let category): activeAssets.filter { ($0.category ?? "Uncategorized") == category }.count
+        }
+    }
+
+    func navigate(_ scope: LibraryScope) {
+        self.scope = scope
+        selectedIDs = []
+    }
+
+    func load() async {
+        do {
+            assets = try await repository.assets()
+            folders = try await repository.folders()
+            automationSettings = try await repository.automationSettings()
+            appearance = automationSettings
+        } catch { errorMessage = error.localizedDescription }
+        isLoading = false
+    }
+
+    func chooseImport() {
+        guard !isImporting else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Add to Atelier"
+        panel.message = "Files are copied into your library. Your originals stay where they are."
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Import"
+        panel.begin { response in
+            guard response == .OK else { return }
+            let urls = panel.urls
+            Task { @MainActor in await self.importURLs(urls) }
+        }
+    }
+
+    func importURLs(_ urls: [URL], into folder: UUID? = nil) async {
+        guard !isImporting else { return }
+        isImporting = true
+        importProgress = 0
+        defer { isImporting = false }
+        let folderID: UUID? = if let folder { folder } else if case .folder(let id) = scope { id } else { nil }
+        var files: [URL] = []
+        for url in urls where url.isFileURL {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                do { files.append(contentsOf: try await repository.files(in: url)) }
+                catch { errorMessage = error.localizedDescription }
+            } else { files.append(url) }
+        }
+        var added = 0
+        var duplicates = 0
+        var failures: [String] = []
+        var firstID: UUID?
+        for (index, url) in files.enumerated() {
+            status = "Importing \(index + 1) of \(files.count) · \(url.lastPathComponent)"
+            do {
+                switch try await repository.importFile(url, folderID: folderID) {
+                case .imported(let asset):
+                    assets.insert(asset, at: 0)
+                    if automationSettings.automaticOnImport && !automationSuspended { organize(ids: [asset.id]) }
+                    added += 1
+                    if firstID == nil { firstID = asset.id }
+                case .duplicate: duplicates += 1
+                }
+            } catch { failures.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            importProgress = Double(index + 1) / Double(max(files.count, 1))
+        }
+        if let firstID { selectedIDs = [firstID] }
+        status = "Imported \(added) \(added == 1 ? "asset" : "assets")" + (duplicates > 0 ? " · \(duplicates) duplicates skipped (including Trash)" : "")
+        if files.isEmpty { status = "No files found to import." }
+        if !failures.isEmpty {
+            errorMessage = "\(failures.count) files could not be imported.\n\n" + failures.prefix(5).joined(separator: "\n")
+        }
+    }
+
+    func select(_ asset: Asset) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) {
+            if selectedIDs.contains(asset.id) { selectedIDs.remove(asset.id) } else { selectedIDs.insert(asset.id) }
+        } else if flags.contains(.shift), let current = selectedAsset,
+            let start = visibleAssets.firstIndex(where: { $0.id == current.id }),
+            let end = visibleAssets.firstIndex(where: { $0.id == asset.id }) {
+            selectedIDs.formUnion(visibleAssets[min(start, end)...max(start, end)].map(\.id))
+        } else { selectedIDs = [asset.id] }
+    }
+
+    func selectAllVisibleAssets() {
+        selectedIDs = Set(visibleAssets.map(\.id))
+    }
+
+    func selectAllVisibleImages() {
+        selectedIDs = Set(visibleAssets.filter { $0.kind == .image }.map(\.id))
+    }
+
+    func deselectAll() { selectedIDs = [] }
+
+    func update(_ asset: Asset) {
+        guard let index = assets.firstIndex(where: { $0.id == asset.id }) else { return }
+        assets[index] = asset
+        let previous = saveTask
+        saveTask = Task {
+            await previous?.value
+            do { try await repository.update(asset) }
+            catch {
+                errorMessage = error.localizedDescription
+                await load()
+            }
+        }
+    }
+
+    func mutate(_ id: UUID, _ change: (inout Asset) -> Void) {
+        guard var asset = assets.first(where: { $0.id == id }) else { return }
+        change(&asset)
+        update(asset)
+    }
+
+    func trashSelected() {
+        let count = selectedIDs.count
+        for id in selectedIDs { mutate(id) { $0.isTrashed = true } }
+        selectedIDs = []
+        status = "Moved \(count) \(count == 1 ? "asset" : "assets") to Trash. You can restore them from the sidebar."
+    }
+
+    func restoreSelected() {
+        for id in selectedIDs { mutate(id) { $0.isTrashed = false } }
+        selectedIDs = []
+    }
+
+    func createFolder(_ name: String) async {
+        do {
+            let folder = try await repository.createFolder(name: name)
+            folders.append(folder)
+            folders.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            navigate(.folder(folder.id))
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func preview(_ asset: Asset? = nil) {
+        if let asset = asset ?? selectedAsset { previewURL = repository.fileURL(for: asset) }
+    }
+
+    func export(_ asset: Asset) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = asset.originalName
+        panel.title = "Export original"
+        panel.canCreateDirectories = true
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor in
+                do {
+                    // NSSavePanel authorizes replacement, but the repository deliberately preserves existing files.
+                    // Ask for another filename if one is already present.
+                    try await self.repository.export(asset, to: url)
+                    self.status = "Exported \(asset.originalName)"
+                } catch { self.errorMessage = error.localizedDescription }
+            }
+        }
+    }
+
+    func saveSettings(_ settings: AutomationSettings) async {
+        do {
+            var settings = settings
+            settings.categories = settings.validCategories
+            try await repository.saveAutomationSettings(settings)
+            automationSettings = settings
+            appearance = settings
+            automationSuspended = false
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    /// Live-applies the appearance fields while Organization Settings is open,
+    /// so the theme preview updates without waiting for Save. Only the theme
+    /// reads `appearance`; engine and provider changes stay draft-only.
+    func previewAppearance(_ settings: AutomationSettings) {
+        appearance = settings
+    }
+
+    func organize(ids: [UUID]) {
+        let eligible = Set(activeAssets.map(\.id))
+        var queued = Set(analysisQueue)
+        if let processingID { queued.insert(processingID) }
+        let additions = ids.filter { eligible.contains($0) && queued.insert($0).inserted }
+        guard !additions.isEmpty else { return }
+        automationSuspended = false
+        if analysisTask == nil { analysisTotal = 0; analysisCompleted = 0 }
+        analysisQueue.append(contentsOf: additions)
+        analysisTotal += additions.count
+        guard analysisTask == nil else { return }
+        isOrganizing = true
+        analysisTask = Task { await processAnalysisQueue() }
+    }
+
+    func cancelOrganization() {
+        analysisQueue = []
+        analysisTask?.cancel()
+        organizingStatus = "Stopping after the current recognition step…"
+    }
+
+    private func processAnalysisQueue() async {
+        var failures = 0
+        defer {
+            analysisTask = nil
+            processingID = nil
+            isOrganizing = false
+            analysisQueue = []
+        }
+        while !analysisQueue.isEmpty && !Task.isCancelled {
+            let id = analysisQueue.removeFirst()
+            guard let asset = assets.first(where: { $0.id == id }), !asset.isTrashed else { continue }
+            processingID = id
+            organizingStatus = "Organizing \(analysisCompleted + 1) of \(analysisTotal) · \(asset.name)"
+            organizingProgress = Double(analysisCompleted) / Double(max(analysisTotal, 1))
+            do {
+                let result = try await analyzer.analyze(asset: asset, fileURL: repository.fileURL(for: asset), settings: automationSettings)
+                try Task.checkCancellation()
+                if let latest = assets.first(where: { $0.id == id }), !latest.isTrashed {
+                    mutate(id) { $0.apply(result) }
+                }
+            } catch {
+                if Task.isCancelled { break }
+                failures += 1
+                mutate(id) { $0.analysisError = error.localizedDescription }
+                // A missing/incompatible model affects the whole batch. Stop instead of repeating thousands of failed requests.
+                if case AnalysisError.localModelUnavailable = error {
+                    automationSuspended = true
+                    errorMessage = error.localizedDescription
+                    analysisQueue = []
+                }
+                if let providerError = error as? ProviderError, providerError.stopsBatch {
+                    automationSuspended = true
+                    errorMessage = providerError.localizedDescription
+                    analysisQueue = []
+                }
+            }
+            analysisCompleted += 1
+            organizingProgress = Double(analysisCompleted) / Double(max(analysisTotal, 1))
+        }
+        organizingStatus = Task.isCancelled ? "Organization stopped. Completed results are saved."
+            : "Organized \(analysisCompleted - failures) \(analysisCompleted - failures == 1 ? "asset" : "assets")" + (failures > 0 ? " · \(failures) need attention" : "")
+        status = organizingStatus
+    }
+
+    func finishSaving() async { await saveTask?.value }
+
+    func prepareToQuit() async {
+        cancelOrganization()
+        await analysisTask?.value
+        await finishSaving()
+    }
+}
