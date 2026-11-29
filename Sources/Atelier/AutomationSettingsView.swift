@@ -99,8 +99,20 @@ struct AutomationSettingsView: View {
                     if draft.engine != .appleVision {
                         VStack(alignment: .leading, spacing: 8) {
                             EyebrowLabel("ORGANIZATION INSTRUCTIONS")
-                        TextField("What should the model focus on?", text: $draft.customInstructions, axis: .vertical)
-                                .lineLimit(3...5).textFieldStyle(.plain).padding(9).background(palette.sidebar, in: RoundedRectangle(cornerRadius: 6))
+                        TextEditor(text: $draft.customInstructions)
+                            .font(.system(size: 12))
+                            .scrollContentBackground(.hidden)
+                            .frame(height: 100)
+                            .padding(.horizontal, 7).padding(.vertical, 5)
+                            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(alignment: .topLeading) {
+                                if draft.customInstructions.isEmpty {
+                                    Text("What should the model focus on?")
+                                        .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                                        .padding(.horizontal, 13).padding(.vertical, 11)
+                                        .allowsHitTesting(false)
+                                    }
+                                }
                         }
                     }
                     VStack(alignment: .leading, spacing: 10) {
