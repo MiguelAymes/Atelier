@@ -77,6 +77,29 @@ struct Fixture {
     #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.appendingPathComponent("Originals").path).count == 1)
 }
 
+@Test func reimportRepairsMissingManagedImageAndThumbnail() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let source = try fixture.image()
+    guard case .imported(var asset) = try await fixture.repository.importFile(source) else {
+        Issue.record("Initial image import failed"); return
+    }
+    asset.isTrashed = true
+    try await fixture.repository.update(asset)
+    let managed = fixture.repository.fileURL(for: asset)
+    let thumbnail = fixture.repository.thumbnailURL(for: asset)
+    try FileManager.default.removeItem(at: managed)
+    try FileManager.default.removeItem(at: thumbnail)
+    guard case .repaired(let recovered) = try await fixture.repository.importFile(source) else {
+        Issue.record("Reimport did not repair the missing files"); return
+    }
+    #expect(recovered.id == asset.id)
+    #expect(recovered.isTrashed)
+    #expect(try Data(contentsOf: managed) == Data(contentsOf: source))
+    #expect(FileManager.default.fileExists(atPath: thumbnail.path))
+    #expect(try await fixture.repository.assets().count == 1)
+}
+
 @Test func metadataFoldersAndTrashPersist() async throws {
     let fixture = try Fixture()
     defer { fixture.clean() }

@@ -125,6 +125,12 @@ struct LibraryView: View {
         .environment(\.palette, palette)
         .preferredColorScheme(model.effectiveColorScheme)
         .quickLookPreview($model.previewURL)
+        .sheet(item: $model.previewVideoAsset) { asset in
+            VideoPreviewView(url: model.repository.fileURL(for: asset), title: asset.name)
+        }
+        .sheet(item: $model.previewAnimatedAsset) { asset in
+            AnimatedImagePreviewView(url: model.repository.fileURL(for: asset), title: asset.name)
+        }
         .alert("Something needs your attention", isPresented: Binding(
             get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
         )) { Button("OK") { model.errorMessage = nil } } message: { Text(model.errorMessage ?? "") }
@@ -328,7 +334,7 @@ struct LibraryView: View {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
                         ForEach(model.visibleAssets) { asset in
-                            AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id))
+                            AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision)
                                 .contentShape(Rectangle())
                                 .onTapGesture(count: 2) { model.selectedIDs = [asset.id]; model.preview(asset) }
                                 .onTapGesture { model.select(asset); gridFocused = true }
@@ -528,12 +534,13 @@ struct AssetCard: View {
     let asset: Asset
     let repository: LibraryRepository
     let selected: Bool
+    let thumbnailRevision: Int
     @Environment(\.palette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             ZStack(alignment: .bottomTrailing) {
-                ThumbnailView(asset: asset, repository: repository)
+                ThumbnailView(asset: asset, repository: repository, revision: thumbnailRevision)
                     .frame(maxWidth: .infinity).frame(height: 170)
                     .background(palette.sidebar)
                     .clipShape(RoundedRectangle(cornerRadius: 5))
@@ -568,8 +575,37 @@ struct AssetCard: View {
 struct ThumbnailView: View {
     let asset: Asset
     let repository: LibraryRepository
+    let revision: Int
     @State private var image: NSImage?
+    @State private var lastHoverPoint: CGPoint?
+    @State private var playbackDelay: Task<Void, Never>?
+    @State private var isHoveringVideo = false
+    @State private var isVideoPlaying = false
+    @State private var isGIFPlaying = false
     @Environment(\.palette) private var palette
+
+    private var canPlayVideoOnHover: Bool {
+        asset.kind == .video && ["MP4", "MOV", "M4V", "WEBM"].contains(asset.fileExtension)
+    }
+
+    private func scheduleVideoPlayback() {
+        playbackDelay?.cancel()
+        guard canPlayVideoOnHover else { return }
+        playbackDelay = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, isHoveringVideo else { return }
+            isVideoPlaying = true
+        }
+    }
+
+    private func stopHover() {
+        playbackDelay?.cancel()
+        playbackDelay = nil
+        lastHoverPoint = nil
+        isHoveringVideo = false
+        isVideoPlaying = false
+        isGIFPlaying = false
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -584,9 +620,48 @@ struct ThumbnailView: View {
                     }.foregroundStyle(palette.secondary)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                 }
+                if isVideoPlaying {
+                    Group {
+                        if asset.fileExtension == "WEBM" { HoverWebMView(url: repository.fileURL(for: asset)) }
+                        else { HoverVideoView(url: repository.fileURL(for: asset)) }
+                    }
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .allowsHitTesting(false)
+                }
+                if isGIFPlaying {
+                    HoverGIFView(url: repository.fileURL(for: asset))
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    if asset.kind == .video {
+                        isHoveringVideo = true
+                        let moved = lastHoverPoint.map { hypot($0.x - location.x, $0.y - location.y) > 1.5 } ?? false
+                        lastHoverPoint = location
+                        if moved {
+                            isVideoPlaying = false
+                            scheduleVideoPlayback()
+                        }
+                    }
+                case .ended:
+                    stopHover()
+                }
             }
         }
-        .task(id: asset.id) {
+        .onHover { hovering in
+            if hovering {
+                if asset.fileExtension == "GIF" { isGIFPlaying = true }
+                else if asset.kind == .video {
+                    isHoveringVideo = true
+                    if playbackDelay == nil && !isVideoPlaying { scheduleVideoPlayback() }
+                }
+            } else { stopHover() }
+        }
+        .onDisappear { stopHover() }
+        .task(id: "\(asset.id)-\(revision)") {
             image = NSImage(contentsOf: repository.thumbnailURL(for: asset))
         }
     }

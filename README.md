@@ -9,13 +9,13 @@ Open `dist/Atelier.app`. The current build targets Apple Silicon, macOS 14 or ne
 ## Included in v0.3.0
 
 - Import files or entire folders through the import panel or Finder drag and drop. Hidden files, symlinks, and package descendants are skipped on directory scans. Directory structure is flattened on import.
-- Image thumbnails with original dimensions; video, audio, font, and other document file types have type cards. Previews use macOS Quick Look and depend on installed system format support.
+- Image thumbnails and dimensions, including WebP and GIF. GIFs animate within a fixed aspect-fit thumbnail while hovered, even as the pointer moves; GIF and WebP also open in an in-app preview. Video imports generate a still poster. Resting over a playable video thumbnail starts muted, looping playback after a short delay; movement returns to the poster until the pointer rests again. MP4, MOV, and M4V use an AppKit player, while WebM uses WebKit. Other video containers open in an installed external player. Audio, fonts, and other documents retain type cards and use macOS Quick Look.
 - Adjustable grid, sorting by name, date or size, and search across names, labels, descriptions, categories, recognized text, and notes. Filters for images, videos, audio, fonts and documents.
 - Multiple folder memberships, comma-separated tags, notes, favorites and five-star ratings. Edits save automatically.
 - Recent, untagged and favorite collections. Recoverable Trash; originals remain in managed storage until restored. This version has no permanent delete action.
 - Visible **Select all**, **Select all images**, **Deselect**, and **Move selected to Trash** controls. Selection applies to the current collection, search, and type filters. Trash offers the same bulk selection with **Restore selected**.
 - Command-click and Shift-click selection, batch folder assignment and trash/restore.
-- Exact-content SHA-256 duplicate detection, including items already in Trash. Restore the existing item from Trash instead of reimporting it.
+- Exact-content SHA-256 duplicate detection. Importing an existing item from Trash restores it to the library; active duplicates are skipped.
 - Original-file export and Finder reveal. Exports preserve the original bytes and original filename. Choose a new export filename if the destination already exists; existing files are never overwritten.
 
 ## Appearance and category management (v0.4.0)
@@ -33,7 +33,7 @@ Open `dist/Atelier.app`. The current build targets Apple Silicon, macOS 14 or ne
 
 New imports are queued for the selected recognition engine automatically. Open **Organize → Organization Settings** to change the engine, instructions, category list, or automatic-import switch. Existing assets are not changed until you choose **Organize Unprocessed Assets** or **Organize Selected Assets** (⇧⌘O).
 
-The default engine is **Qwen2.5-VL 3B through Ollama**, an image-capable local model installed with the user's approval. Ollama must be running. The text-only Gemma2 model cannot read images and is rejected by the model check. The Ollama connection only uses `127.0.0.1:11434`; cloud-backed Ollama models are rejected. It submits a resized image or the first video frame to the local server, never to a remote AI API. No API key is required.
+The default engine is **Qwen2.5-VL 3B through Ollama**, an image-capable local model installed with the user's approval. Ollama must be running. The text-only Gemma2 model cannot read images and is rejected by the model check. The Ollama connection only uses `127.0.0.1:11434`; cloud-backed Ollama models are rejected. It submits a resized image or representative video frame to the local server, never to a remote AI API. No API key is required.
 
 **Built-in recognition** is an alternative that uses Apple Vision for subject labels and OCR, with conservative categories and a factual visual summary. It does not require Ollama. Custom instructions apply to the vision-language model, not Apple's classifier. Audio, font, and document files receive format-based labels, categories, and a file-properties description; audio is not transcribed and PDF contents are not summarized.
 
@@ -68,7 +68,7 @@ Choose **OpenAI API**, **Claude API**, or **Compatible API**. Enter a developer 
 
 For a compatible provider, enter its API base URL, including any `/v1` prefix. The service must support image input and JSON-schema Chat Completions. HTTPS is required except for loopback HTTP servers. Credentials are scoped to the selected provider and normalized base URL. Official OpenAI and Claude connections are pinned to their official API origins, HTTP redirects are refused, and API keys are excluded from URLs, analysis request bodies, library JSON, status text, and diagnostics.
 
-Enable the provider-specific image-processing toggle before organizing. Changing a custom endpoint requires consent for the new destination. Requests send resized JPEG previews (or the first video frame), custom instructions, and the category list; API usage may incur charges on the key owner’s account. Nonvisual file-property summaries remain local. No cloud provider is selected automatically as a fallback.
+Enable the provider-specific image-processing toggle before organizing. Changing a custom endpoint requires consent for the new destination. Requests send resized JPEG previews (or a representative video frame), custom instructions, and the category list; API usage may incur charges on the key owner’s account. Nonvisual file-property summaries remain local. No cloud provider is selected automatically as a fallback.
 
 Claude API access uses a Claude Console API key, optional workspace ID, and the Messages API. It does not offer Claude.ai subscription login in this third-party app, following Anthropic’s [authentication policy](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use). OpenAI API billing and ChatGPT plan usage are separate connection methods.
 
@@ -120,7 +120,7 @@ The build script creates a locally ad-hoc-signed `.app`. Distribution to other M
 
 ## Scope
 
-This is a working first version, not feature parity with Eagle. Browser capture, screenshots, clipboard image import, nested/renamable/deletable folders, saved custom smart folders, color/semantic search, video poster thumbnails, similarity search, and cloud sync are future work. Large-library performance has not been benchmarked. Metadata is loaded into memory for filtering and sorting; file hashing, copying and thumbnail generation run on a serial repository actor.
+This is a working first version, not feature parity with Eagle. Browser capture, screenshots, clipboard image import, nested/renamable/deletable folders, saved custom smart folders, semantic search, similarity search, and cloud sync are future work. Large-library performance has not been benchmarked. Metadata is loaded into memory for filtering and sorting; file hashing, copying and thumbnail generation run on a serial repository actor. Video posters use AVFoundation first and can fall back to an installed FFmpeg for containers macOS cannot decode. Formats outside the native player require an installed external player for playback.
 
 The design is based on Eagle's public [interface documentation](https://en.eagle.cool/support/article/eagles-user-interface), [library model](https://en.eagle.cool/support/article/what-is-the-library), and [feature documentation](https://en.eagle.cool/support/desktop). The installed Eagle 4.0.0 ASAR and organization UI were also inspected. The reconstruction uses fresh Swift code; see [the evidence ledger](investigation/FINDINGS.md) for observations and limits.
 
@@ -142,6 +142,14 @@ Native UI checks used an isolated three-file library (two PNG images and one tex
 ### v0.3.0 connection verification
 
 All 25 tests passed in the native macOS test run, including Keychain storage/removal with synthetic credentials, a real loopback listener that rejects invalid state and accepts a valid callback, RSA-signed ID-token validation and rejection tests, PKCE, provider request formats, upload permission/endpoint isolation, incomplete-stream rejection, and the existing local inference and file-library tests. Native Security/Keychain/Network tests need access to macOS services; they can be blocked by a managed shell sandbox. Tests used generated images and synthetic credentials. No live cloud API key or ChatGPT account was used.
+
+### WebP and video verification
+
+An isolated media-import test passed with a generated WebP, GIF, MP4, and WebM. Each imported with the correct media kind and a generated thumbnail. The installed Eagle 4.0.0 WebP and video thumbnail modules were inspected statically; see the evidence ledger for the exact scope. FFmpeg is used for poster extraction when AVFoundation cannot decode a video and the executable is installed locally.
+
+After a macOS crash report traced video double-click to the SwiftUI AVKit bridge, the player was replaced with an AppKit `AVPlayerView`. A real MP4 in the library opened and played in the rebuilt app without crashing. The library contained three WebP and 22 GIF items, all in recoverable Trash; importing an identical trashed file now restores it to All assets instead of reporting it as a skipped duplicate. WebM playback uses macOS WebKit for supported codecs; other containers still need an installed external player.
+
+If an older library record points to a missing managed original or thumbnail, importing the same source now restores the missing file and regenerates its preview without creating a second asset. GIF previews are also included in launch and Trash-restore thumbnail repair. Three existing active records (WebP, GIF, and JPG) were recovered from byte-identical Desktop sources and their thumbnails were confirmed in the running app.
 
 The rebuilt settings interface was checked in an isolated preview app and library. Choosing ChatGPT account displayed Continue with ChatGPT, the account model controls, and an image-upload checkbox that was off by default. The preview was closed without saving changes or initiating account sign-in.
 

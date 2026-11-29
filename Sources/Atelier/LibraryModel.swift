@@ -23,6 +23,7 @@ final class LibraryModel {
     var sort: AssetSort = .newest
     var selectedIDs: Set<UUID> = []
     var thumbnailSize: Double = 190
+    var thumbnailRevision = 0
     var showInspector = true
     var isLoading = true
     var isImporting = false
@@ -30,6 +31,8 @@ final class LibraryModel {
     var status = "Your ideas, in good company."
     var errorMessage: String?
     var previewURL: URL?
+    var previewVideoAsset: Asset?
+    var previewAnimatedAsset: Asset?
     var presentNewFolder = false
     var presentAutomationSettings = false
     var automationSettings = AutomationSettings()
@@ -148,6 +151,23 @@ final class LibraryModel {
         } catch { errorMessage = error.localizedDescription }
         isLoading = false
         backfillColors()
+        backfillMediaThumbnails()
+    }
+
+    private func backfillMediaThumbnails() {
+        let pending = assets.filter { !$0.isTrashed && ($0.kind == .video || ["WEBP", "GIF"].contains($0.fileExtension)) }
+        guard !pending.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            var repaired = 0
+            for asset in pending {
+                if await repository.repairThumbnail(for: asset) {
+                    repaired += 1
+                    thumbnailRevision += 1
+                }
+            }
+            if repaired > 0 { status = "Prepared previews for \(repaired) media files." }
+        }
     }
 
     /// Extracts swatch colors for images imported before color extraction
@@ -207,6 +227,8 @@ final class LibraryModel {
         }
         var added = 0
         var duplicates = 0
+        var restored = 0
+        var repaired = 0
         var failures: [String] = []
         var firstID: UUID?
         for (index, url) in files.enumerated() {
@@ -218,13 +240,30 @@ final class LibraryModel {
                     if automationSettings.automaticOnImport && !automationSuspended { organize(ids: [asset.id]) }
                     added += 1
                     if firstID == nil { firstID = asset.id }
-                case .duplicate: duplicates += 1
+                case .repaired(let existing):
+                    thumbnailRevision += 1
+                    if existing.isTrashed {
+                        mutate(existing.id) { $0.isTrashed = false }
+                        restored += 1
+                    } else { repaired += 1 }
+                    if firstID == nil { firstID = existing.id }
+                case .duplicate(let existing):
+                    if existing.isTrashed {
+                        mutate(existing.id) { $0.isTrashed = false }
+                        restored += 1
+                        if firstID == nil { firstID = existing.id }
+                    } else { duplicates += 1 }
                 }
             } catch { failures.append("\(url.lastPathComponent): \(error.localizedDescription)") }
             importProgress = Double(index + 1) / Double(max(files.count, 1))
         }
         if let firstID { selectedIDs = [firstID] }
-        status = "Imported \(added) \(added == 1 ? "asset" : "assets")" + (duplicates > 0 ? " · \(duplicates) duplicates skipped (including Trash)" : "")
+        var results: [String] = []
+        if added > 0 { results.append("Imported \(added) \(added == 1 ? "asset" : "assets")") }
+        if restored > 0 { results.append("Restored \(restored) from Trash") }
+        if repaired > 0 { results.append("Repaired \(repaired) missing previews or originals") }
+        if duplicates > 0 { results.append("Skipped \(duplicates) duplicates") }
+        status = results.joined(separator: " · ")
         if files.isEmpty { status = "No files found to import." }
         if !failures.isEmpty {
             errorMessage = "\(failures.count) files could not be imported.\n\n" + failures.prefix(5).joined(separator: "\n")
@@ -268,8 +307,15 @@ final class LibraryModel {
 
     func mutate(_ id: UUID, _ change: (inout Asset) -> Void) {
         guard var asset = assets.first(where: { $0.id == id }) else { return }
+        let wasTrashed = asset.isTrashed
         change(&asset)
         update(asset)
+        if wasTrashed && !asset.isTrashed && (asset.kind == .video || ["WEBP", "GIF"].contains(asset.fileExtension)) {
+            let restored = asset
+            Task {
+                if await repository.repairThumbnail(for: restored) { thumbnailRevision += 1 }
+            }
+        }
     }
 
     func trashSelected() {
@@ -294,7 +340,16 @@ final class LibraryModel {
     }
 
     func preview(_ asset: Asset? = nil) {
-        if let asset = asset ?? selectedAsset { previewURL = repository.fileURL(for: asset) }
+        guard let asset = asset ?? selectedAsset else { return }
+        if asset.kind == .video {
+            let playable = ["MP4", "MOV", "M4V", "WEBM"]
+            if playable.contains(asset.fileExtension) { previewVideoAsset = asset }
+            else if !NSWorkspace.shared.open(repository.fileURL(for: asset)) {
+                errorMessage = "No installed player could open this video format. The original file is still available through Export Original."
+            }
+        } else if asset.kind == .image && ["GIF", "WEBP"].contains(asset.fileExtension) {
+            previewAnimatedAsset = asset
+        } else { previewURL = repository.fileURL(for: asset) }
     }
 
     func export(_ asset: Asset) {
@@ -324,6 +379,13 @@ final class LibraryModel {
             appearance = settings
             automationSuspended = false
         } catch { errorMessage = error.localizedDescription }
+    }
+
+    func suggestName(for asset: Asset) async throws -> String {
+        let result = try await analyzer.analyze(asset: asset, fileURL: repository.fileURL(for: asset), settings: automationSettings)
+        try Task.checkCancellation()
+        guard let name = AssetNameSuggestion.from(result) else { throw ProviderError.invalidResponse }
+        return name
     }
 
     /// Live-applies the appearance fields while Organization Settings is open,

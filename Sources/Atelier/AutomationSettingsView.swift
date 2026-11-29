@@ -115,6 +115,30 @@ struct AutomationSettingsView: View {
                                 }
                         }
                     }
+                    VStack(alignment: .leading, spacing: 8) {
+                        EyebrowLabel("IMAGE NAMING INSTRUCTIONS")
+                        TextEditor(text: Binding(
+                            get: { draft.namingInstructions ?? "" },
+                            set: { draft.namingInstructions = $0 }
+                        ))
+                        .font(.system(size: 12))
+                        .scrollContentBackground(.hidden)
+                        .frame(height: 70)
+                        .padding(.horizontal, 7).padding(.vertical, 5)
+                        .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(alignment: .topLeading) {
+                            if (draft.namingInstructions ?? "").isEmpty {
+                                Text("For example: Use 2–6 words, emphasizing the subject and style.")
+                                    .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                                    .padding(.horizontal, 13).padding(.vertical, 11)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        Text(draft.engine == .appleVision
+                             ? "Built-in recognition suggests names from detected subjects. Naming instructions require a language model."
+                             : "Used when you click Suggest with AI in an image’s inspector. The original filename stays the same.")
+                            .font(.system(size: 10)).foregroundStyle(palette.secondary)
+                    }
                     VStack(alignment: .leading, spacing: 10) {
                         EyebrowLabel("APPEARANCE")
                         Picker("Color theme", selection: Binding(get: { draft.colorSchemeName ?? "system" }, set: { draft.colorSchemeName = $0 })) {

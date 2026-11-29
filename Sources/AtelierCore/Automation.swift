@@ -21,6 +21,8 @@ public struct AutomationSettings: Codable, Equatable, Sendable {
     public var engine: AnalysisEngine = .ollama
     public var model = "qwen2.5vl:3b"
     public var customInstructions = "Describe the subject, visual style, colors, and composition. Use concise English labels useful for a creative reference library."
+    /// Optional to preserve decoding of libraries created before naming suggestions existed.
+    public var namingInstructions: String? = nil
     public var categories = Self.defaultCategories
     public var categoryOrder: [String]? = nil
     public var colorSchemeName: String? = nil
@@ -67,7 +69,8 @@ public struct AssetAnalysis: Codable, Hashable, Sendable {
     public var generatedTags: [String]
     public var recognizedText: String
     public var warning: String?
-    public init(engine: String, description: String, category: String, tags: [String], recognizedText: String = "", warning: String? = nil) {
+    public var suggestedName: String?
+    public init(engine: String, description: String, category: String, tags: [String], recognizedText: String = "", warning: String? = nil, suggestedName: String? = nil) {
         analyzedAt = Date()
         self.engine = engine
         generatedDescription = String(description.prefix(4000))
@@ -75,6 +78,7 @@ public struct AssetAnalysis: Codable, Hashable, Sendable {
         generatedTags = Self.normalizedTags(tags)
         self.recognizedText = String(recognizedText.prefix(12000))
         self.warning = warning
+        self.suggestedName = suggestedName.flatMap(AssetNameSuggestion.clean)
     }
 
     public static func normalizedTags(_ values: [String]) -> [String] {
@@ -84,6 +88,29 @@ public struct AssetAnalysis: Codable, Hashable, Sendable {
             guard !tag.isEmpty, seen.insert(tag.lowercased()).inserted else { return nil }
             return tag
         }.prefix(20).map { $0 }
+    }
+}
+
+public enum AssetNameSuggestion {
+    /// A display name, never a path or filename. The stored original remains untouched.
+    public static func clean(_ raw: String) -> String? {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’`"))
+        value = value.replacingOccurrences(of: "[\\r\\n\\t/\\\\:]+", with: " ", options: .regularExpression)
+        value = value.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        value = value.replacingOccurrences(of: "\\.(jpe?g|png|gif|webp|heic|tiff?|bmp|svg)$", with: "", options: [.regularExpression, .caseInsensitive])
+        value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        return String(value.prefix(80))
+    }
+
+    public static func from(_ analysis: AssetAnalysis) -> String? {
+        if let name = analysis.suggestedName { return name }
+        if analysis.engine == "Apple Vision", !analysis.generatedTags.isEmpty {
+            return clean(analysis.generatedTags.prefix(3).joined(separator: " · ").capitalized)
+        }
+        let sentence = analysis.generatedDescription.split(separator: ".", maxSplits: 1).first.map(String.init) ?? ""
+        return clean(sentence)
     }
 }
 
