@@ -579,6 +579,7 @@ struct AssetCard: View {
         .background(selected ? palette.selected.opacity(0.5) : isHovered ? palette.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? palette.accent.opacity(0.75) : .clear, lineWidth: 1.5))
         .animation(reduceMotion ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
+        .animation(reduceMotion ? nil : (isHovered ? .easeOut(duration: 0.16) : .easeOut(duration: 0.1)), value: isHovered)
         .onHover { isHovered = $0 }
     }
 }
