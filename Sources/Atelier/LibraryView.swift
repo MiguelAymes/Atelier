@@ -576,9 +576,9 @@ struct AssetCard: View {
             }.font(.system(size: 9)).foregroundStyle(palette.secondary).lineLimit(1)
         }
         .padding(7)
-        .background(selected ? palette.selected.opacity(0.5) : isHovered ? palette.selected.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(selected ? palette.selected.opacity(0.5) : isHovered ? palette.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? palette.accent.opacity(0.75) : .clear, lineWidth: 1.5))
-        .animation(reduceMotion ? nil : .spring(duration: 0.12, bounce: 0), value: selected)
+        .animation(reduceMotion ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
         .onHover { isHovered = $0 }
     }
 }
