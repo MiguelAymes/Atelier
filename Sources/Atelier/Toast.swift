@@ -18,7 +18,7 @@ struct ToastView: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Text(toast.text).font(.system(size: 11)).lineLimit(2)
+            Text(toast.text).font(.system(size: 11)).foregroundStyle(palette.ink).lineLimit(2)
             if let actionTitle = toast.actionTitle {
                 Button(actionTitle) { toast.action?(); dismiss() }
                     .buttonStyle(PressScale())
