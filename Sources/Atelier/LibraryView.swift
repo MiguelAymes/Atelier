@@ -244,6 +244,21 @@ struct LibraryView: View {
                         Text(model.title).font(.system(size: 31, weight: .regular, design: .serif)).tracking(-0.7)
                         Text(model.visibleAssets.count.formatted()).font(.system(size: 13, design: .monospaced))
                             .foregroundStyle(palette.secondary)
+                        if case .tag(let tag) = model.scope {
+                            Button { model.navigate(.all) } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "tag.fill").font(.system(size: 8))
+                                    Text(tag).lineLimit(1)
+                                    Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+                                }
+                                .font(.system(size: 11)).padding(.horizontal, 9).padding(.vertical, 4)
+                                .background(palette.accent.opacity(0.22), in: Capsule())
+                                .overlay(Capsule().stroke(palette.accent.opacity(0.55)))
+                            }
+                            .buttonStyle(.plain).foregroundStyle(palette.ink)
+                            .help("Clear this tag filter")
+                            .accessibilityLabel("Clear tag filter \(tag)")
+                        }
                     }
                 }
                 Spacer()
