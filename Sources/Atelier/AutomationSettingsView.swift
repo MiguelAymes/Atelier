@@ -49,6 +49,7 @@ struct AutomationSettingsView: View {
     @State private var login = ChatGPTLoginFlow()
     @State private var initialAppearance: AutomationSettings?
     @State private var savedAppearance = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(model: LibraryModel) {
         self.model = model
@@ -231,6 +232,7 @@ struct AutomationSettingsView: View {
         }
         .padding(28).frame(width: 640)
         .background(palette.canvas).foregroundStyle(palette.ink).tint(palette.accent)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: palette)
         .preferredColorScheme(model.effectiveColorScheme)
         .disabled(model.isOrganizing)
         .task { await refreshAccounts(); refreshKeyStatus() }
