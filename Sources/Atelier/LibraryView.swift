@@ -171,6 +171,15 @@ struct LibraryView: View {
         .sheet(item: $model.previewAnimatedAsset) { asset in
             AnimatedImagePreviewView(url: model.repository.fileURL(for: asset), title: asset.name)
         }
+        .overlay(alignment: .bottom) {
+            if let toast = model.toast {
+                ToastView(toast: toast) { model.toast = nil }
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .bottom).combined(with: .opacity),
+                        removal: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: model.toast?.id)
         .alert("Something needs your attention", isPresented: Binding(
             get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
         )) { Button("OK") { model.errorMessage = nil } } message: { Text(model.errorMessage ?? "") }
@@ -290,6 +299,8 @@ struct LibraryView: View {
                         Text(model.title).font(.system(size: 31, weight: .regular, design: .serif)).tracking(-0.7)
                         Text(model.visibleAssets.count.formatted()).font(.system(size: 13, design: .monospaced))
                             .foregroundStyle(palette.secondary)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
+                            .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0), value: model.visibleAssets.count)
                         if case .tag(let tag) = model.scope {
                             Button { model.navigate(.all) } label: {
                                 HStack(spacing: 5) {
@@ -377,6 +388,23 @@ struct LibraryView: View {
                         ForEach(model.visibleAssets) { asset in
                             AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision)
                                 .contentShape(Rectangle())
+                                .contextMenu {
+                                    Button { model.preview(asset) } label: { Label("Quick Look", systemImage: "eye") }
+                                    Button { model.organize(ids: [asset.id]) } label: { Label("Generate labels & description", systemImage: "sparkles") }
+                                        .disabled(asset.isTrashed)
+                                    Button { model.mutate(asset.id) { $0.isFavorite.toggle() } } label: {
+                                        Label(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites",
+                                            systemImage: asset.isFavorite ? "heart.slash" : "heart")
+                                    }
+                                    Divider()
+                                    Button { model.export(asset) } label: { Label("Export Original…", systemImage: "square.and.arrow.up") }
+                                    Divider()
+                                    Button(role: .destructive) {
+                                        model.selectedIDs = [asset.id]
+                                        model.trashSelected()
+                                    } label: { Label("Move to Trash", systemImage: "trash") }
+                                        .disabled(asset.isTrashed)
+                                }
                                 .onTapGesture(count: 2) { model.selectedIDs = [asset.id]; model.preview(asset) }
                                 .onTapGesture { model.select(asset); gridFocused = true }
                                 .draggable(model.repository.fileURL(for: asset))
