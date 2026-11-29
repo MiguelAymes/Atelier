@@ -1,0 +1,30 @@
+{
+  "date": "2026-11-29",
+  "unit_tests_passed": 13,
+  "live_inference_tests_passed": 2,
+  "ui_automatic_import": {
+    "category": "Design & illustration",
+    "labels": [
+      "Artistic Representation",
+      "Depth and Texture",
+      "Full Moon",
+      "Iconic Design",
+      "Lighter Green Shading",
+      "Minimalist Design",
+      "Mountain Landscape",
+      "Nature-Inspired",
+      "Paper Stack",
+      "Solid Background"
+    ],
+    "description": "The image depicts a minimalist design featuring a stack of three layered papers or sheets of paper. The top sheet has an image of a mountain landscape with a clear sky and a full moon. The background is a solid dark green color, and the papers are shaded in a lighter green tone, giving a sense of depth and texture.",
+    "engine": "Ollama \u00b7 qwen2.5vl:3b"
+  },
+  "test_library": "/private/tmp/AtelierAutomationReviewLibrary",
+  "main_library_modified_by_tests": false,
+  "model": "qwen2.5vl:3b",
+  "limitations": [
+    "AI captions can be imperfect; all results editable",
+    "Full Eagle plugin inference implementation not inspected",
+    "Large-library performance and media codec coverage not benchmarked"
+  ]
+}

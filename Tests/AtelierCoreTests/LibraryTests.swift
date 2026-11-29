@@ -1,0 +1,163 @@
+import Foundation
+import Testing
+import ImageIO
+import CoreGraphics
+import UniformTypeIdentifiers
+@testable import AtelierCore
+
+struct Fixture {
+    let directory: URL
+    let root: URL
+    let input: URL
+    let repository: LibraryRepository
+
+    init() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("AtelierTests-" + UUID().uuidString)
+        root = directory.appendingPathComponent("Library")
+        input = directory.appendingPathComponent("Source")
+        try FileManager.default.createDirectory(at: input, withIntermediateDirectories: true)
+        repository = try LibraryRepository(root: root)
+    }
+
+    func file(_ name: String, contents: String = "a reference worth keeping") throws -> URL {
+        let url = input.appendingPathComponent(name)
+        try Data(contents.utf8).write(to: url)
+        return url
+    }
+
+    func image() throws -> URL {
+        let url = input.appendingPathComponent("Terracotta.png")
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try #require(CGContext(data: nil, width: 1200, height: 800, bitsPerComponent: 8,
+            bytesPerRow: 0, space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 0.65, green: 0.3, blue: 0.2, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1200, height: 800))
+        let image = try #require(context.makeImage())
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return url
+    }
+
+    func clean() { try? FileManager.default.removeItem(at: directory) }
+}
+
+@Test func importCopiesOriginalAndSurvivesReopening() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let source = try fixture.file("Reference.txt")
+    let original = try Data(contentsOf: source)
+    guard case .imported(let asset) = try await fixture.repository.importFile(source) else {
+        Issue.record("First import was unexpectedly a duplicate"); return
+    }
+    #expect(try Data(contentsOf: source) == original)
+    #expect(try Data(contentsOf: fixture.repository.fileURL(for: asset)) == original)
+    try FileManager.default.removeItem(at: source)
+    let reopened = try LibraryRepository(root: fixture.root)
+    let stored = try await reopened.assets()
+    #expect(stored.count == 1)
+    #expect(stored.first?.id == asset.id)
+    #expect(try Data(contentsOf: reopened.fileURL(for: asset)) == original)
+}
+
+@Test func detectsSameContentsUnderDifferentNamesIncludingTrash() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let source = try fixture.file("First.txt")
+    guard case .imported(var asset) = try await fixture.repository.importFile(source) else { Issue.record("Import failed"); return }
+    asset.isTrashed = true
+    try await fixture.repository.update(asset)
+    let other = try fixture.file("Renamed.txt")
+    guard case .duplicate(let duplicate) = try await fixture.repository.importFile(other) else {
+        Issue.record("Content duplicate was copied again"); return
+    }
+    #expect(duplicate.id == asset.id)
+    #expect(duplicate.isTrashed)
+    #expect(try await fixture.repository.assets().count == 1)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.appendingPathComponent("Originals").path).count == 1)
+}
+
+@Test func metadataFoldersAndTrashPersist() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let folder = try await fixture.repository.createFolder(name: "  Architecture  ")
+    let second = try await fixture.repository.createFolder(name: "Materials")
+    let source = try fixture.file("Facade.txt")
+    guard case .imported(var asset) = try await fixture.repository.importFile(source, folderID: folder.id) else {
+        Issue.record("Import failed"); return
+    }
+    asset.name = "Courtyard study"
+    asset.tags = [" stone ", "warm", "stone", ""]
+    asset.notes = "Afternoon light on the facade"
+    asset.rating = 9
+    asset.isFavorite = true
+    asset.isTrashed = true
+    asset.folderIDs.insert(second.id)
+    try await fixture.repository.update(asset)
+    let reopened = try LibraryRepository(root: fixture.root)
+    let stored = try #require(try await reopened.assets().first)
+    #expect(stored.name == "Courtyard study")
+    #expect(stored.tags == ["stone", "warm"])
+    #expect(stored.rating == 5)
+    #expect(stored.isFavorite && stored.isTrashed)
+    #expect(stored.folderIDs == [folder.id, second.id])
+    #expect(try await reopened.folders().count == 2)
+    #expect(folder.name == "Architecture")
+    var restored = stored
+    restored.isTrashed = false
+    try await reopened.update(restored)
+    #expect(try await reopened.assets().first?.isTrashed == false)
+}
+
+@Test func generatesBoundedThumbnailAndKeepsImageDimensions() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let image = try fixture.image()
+    guard case .imported(let asset) = try await fixture.repository.importFile(image) else { Issue.record("Import failed"); return }
+    #expect(asset.kind == .image)
+    #expect(asset.width == 1200 && asset.height == 800)
+    let thumbnail = try #require(CGImageSourceCreateWithURL(fixture.repository.thumbnailURL(for: asset) as CFURL, nil))
+    let properties = try #require(CGImageSourceCopyPropertiesAtIndex(thumbnail, 0, nil) as? [CFString: Any])
+    #expect(properties[kCGImagePropertyPixelWidth] as? Int == 640)
+    #expect((properties[kCGImagePropertyPixelHeight] as? Int ?? 0) <= 640)
+}
+
+@Test func searchMatchesAllWordsAcrossMetadata() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    guard case .imported(var asset) = try await fixture.repository.importFile(fixture.file("Reference.txt")) else {
+        Issue.record("Import failed"); return
+    }
+    asset.tags = ["Architecture"]
+    asset.notes = "Soft afternoon light"
+    #expect(asset.matches("architecture LIGHT"))
+    #expect(asset.matches("reference"))
+    #expect(asset.matches("   "))
+    #expect(!asset.matches("architecture ocean"))
+}
+
+@Test func exportIsByteExactAndCannotOverwriteExistingFiles() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let source = try fixture.file("Original.txt")
+    guard case .imported(let asset) = try await fixture.repository.importFile(source) else { Issue.record("Import failed"); return }
+    let export = fixture.directory.appendingPathComponent("Export.txt")
+    try await fixture.repository.export(asset, to: export)
+    #expect(try Data(contentsOf: export) == Data(contentsOf: source))
+    let protected = try fixture.file("Protected.txt", contents: "keep me")
+    await #expect(throws: (any Error).self) { try await fixture.repository.export(asset, to: protected) }
+    #expect(try String(contentsOf: protected, encoding: .utf8) == "keep me")
+}
+
+@Test func rejectsDirectorySymlinkAndBlankFolderWithoutCreatingAssets() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    await #expect(throws: (any Error).self) { try await fixture.repository.importFile(fixture.input) }
+    let source = try fixture.file("Original.txt")
+    let link = fixture.input.appendingPathComponent("Link.txt")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+    await #expect(throws: (any Error).self) { try await fixture.repository.importFile(link) }
+    await #expect(throws: (any Error).self) { try await fixture.repository.createFolder(name: "   ") }
+    #expect(try await fixture.repository.assets().isEmpty)
+    #expect(try await fixture.repository.folders().isEmpty)
+}

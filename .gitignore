@@ -1,0 +1,7 @@
+.build/
+dist/
+.DS_Store
+.swiftpm/
+
+# Raw REA evidence dumps from the Eagle investigation; kept on disk, too large for git
+investigation/*.json.gz
