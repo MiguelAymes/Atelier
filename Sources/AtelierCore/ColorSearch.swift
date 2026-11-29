@@ -2,11 +2,31 @@ import Foundation
 
 /// Shared CIELAB color math for extraction and color search.
 enum ColorMath {
-    /// sRGB (0–255) to CIELAB (D65). Returns nil for malformed hex.
-    static func lab(hex: String) -> (l: Double, a: Double, b: Double)? {
+    public typealias Lab = (l: Double, a: Double, b: Double)
+
+    // Guarded exclusively by labCacheLock; the unsafe isolation escape is
+    // bounded to the two locked sections in lab(hex:).
+    private nonisolated(unsafe) static var labCache: [String: Lab] = [:]
+    private static let labCacheLock = NSLock()
+
+    /// sRGB hex (0–255) to CIELAB (D65), memoized: the same swatch hexes are
+    /// converted on every filter pass and render, and the conversion itself
+    /// (three `pow` calls) dominated color-search cost. Returns nil for
+    /// malformed hex, which is not cached as a distinct miss.
+    static func lab(hex: String) -> Lab? {
+        labCacheLock.lock()
+        if let cached = labCache[hex] {
+            labCacheLock.unlock()
+            return cached
+        }
+        labCacheLock.unlock()
         let raw = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         guard raw.count == 6, let value = UInt64(raw, radix: 16) else { return nil }
-        return labColor(red: Double((value >> 16) & 255), green: Double((value >> 8) & 255), blue: Double(value & 255))
+        let computed = labColor(red: Double((value >> 16) & 255), green: Double((value >> 8) & 255), blue: Double(value & 255))
+        labCacheLock.lock()
+        labCache[hex] = computed
+        labCacheLock.unlock()
+        return computed
     }
 
     static func labColor(red: Double, green: Double, blue: Double) -> (l: Double, a: Double, b: Double) {
@@ -38,14 +58,28 @@ public enum ColorSearch {
     public static let accuracyRange: ClosedRange<Int> = 5...40
     public static let defaultAccuracy = 20
 
+    /// A compiled color query: the query's Lab value and threshold are
+    /// computed once per filter pass instead of once per asset.
+    public struct PreparedQuery: Sendable {
+        let queryLab: ColorMath.Lab
+        let threshold: Double
+        public func matches(hexes: [String]?) -> Bool {
+            (hexes ?? []).contains { hex in
+                guard let swatch = ColorMath.lab(hex: hex) else { return false }
+                return ColorMath.deltaE(swatch, queryLab) <= threshold
+            }
+        }
+    }
+
+    public static func prepare(query: String, accuracy: Int = defaultAccuracy) -> PreparedQuery? {
+        guard let queryLab = ColorMath.lab(hex: query) else { return nil }
+        return PreparedQuery(queryLab: queryLab, threshold: Double(accuracy))
+    }
+
     /// True when any stored swatch is within `accuracy` ΔE of the query.
     public static func matches(hexes: [String]?, query: String, accuracy: Int = defaultAccuracy) -> Bool {
-        guard let queryLab = ColorMath.lab(hex: query) else { return false }
-        let threshold = Double(accuracy)
-        return (hexes ?? []).contains { hex in
-            guard let swatch = ColorMath.lab(hex: hex) else { return false }
-            return ColorMath.deltaE(swatch, queryLab) <= threshold
-        }
+        guard let prepared = prepare(query: query, accuracy: accuracy) else { return false }
+        return prepared.matches(hexes: hexes)
     }
 
     /// True for image palettes with no saturated swatch at all.

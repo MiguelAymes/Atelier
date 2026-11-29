@@ -106,10 +106,20 @@ final class LibraryModel {
     var selectedAsset: Asset? { assets.first { selectedIDs.contains($0.id) } }
     var colorFilterActive: Bool { colorFilterHex != nil || colorFilterGrayscale }
 
+    /// Compiled color query, rebuilt only when the hex or accuracy changes;
+    /// swatch Lab values are memoized in ColorMath.
+    private var colorQuery: ColorSearch.PreparedQuery?
+    private var colorQueryKey = ""
+
     private func matchesColorFilter(_ asset: Asset) -> Bool {
         if colorFilterGrayscale { return ColorSearch.isGrayscale(hexes: asset.colorHexes) }
-        guard let colorFilterHex else { return true }
-        return ColorSearch.matches(hexes: asset.colorHexes, query: colorFilterHex, accuracy: colorAccuracy)
+        guard colorFilterHex != nil else { return true }
+        let key = "\(colorFilterHex ?? "")·\(colorAccuracy)"
+        if colorQueryKey != key {
+            colorQueryKey = key
+            colorQuery = colorFilterHex.flatMap { ColorSearch.prepare(query: $0, accuracy: colorAccuracy) }
+        }
+        return colorQuery?.matches(hexes: asset.colorHexes) ?? false
     }
 
     func clearColorFilter() {
