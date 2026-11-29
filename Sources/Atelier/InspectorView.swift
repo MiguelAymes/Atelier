@@ -74,6 +74,10 @@ struct AssetInspector: View {
     @State private var tags: String
     @State private var notes: String
     @State private var descriptionText: String
+    @State private var suggestedName: String?
+    @State private var nameSuggestionError: String?
+    @State private var isSuggestingName = false
+    @State private var nameSuggestionTask: Task<Void, Never>?
     @FocusState private var focusedField: Field?
     enum Field { case name, tags, notes, caption }
 
@@ -91,7 +95,7 @@ struct AssetInspector: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                ThumbnailView(asset: asset, repository: model.repository)
+                ThumbnailView(asset: asset, repository: model.repository, revision: model.thumbnailRevision)
                     .frame(height: 180).background(palette.sidebar)
                     .clipShape(RoundedRectangle(cornerRadius: 5))
                     .onTapGesture { model.preview(asset) }
@@ -100,8 +104,36 @@ struct AssetInspector: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { model.preview(asset) }
                 VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        EyebrowLabel("NAME")
+                        Spacer()
+                        if asset.kind == .image && !asset.isTrashed {
+                            Button { requestNameSuggestion() } label: {
+                                Label(isSuggestingName ? "Suggesting…" : "Suggest with AI", systemImage: "sparkles")
+                                    .font(.system(size: 10))
+                            }
+                            .buttonStyle(.plain).foregroundStyle(palette.accent)
+                            .disabled(isSuggestingName || model.isOrganizing)
+                            .accessibilityLabel("Suggest image name with AI")
+                        }
+                    }
                     TextField("Asset name", text: $name).font(.system(size: 19, weight: .regular, design: .serif))
                         .textFieldStyle(.plain).focused($focusedField, equals: .name).onSubmit { commit(.name) }
+                    if let suggestedName {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("Suggested: \(suggestedName)").font(.system(size: 11)).foregroundStyle(palette.ink)
+                                .textSelection(.enabled)
+                            HStack(spacing: 12) {
+                                Button("Use name") { name = suggestedName; self.suggestedName = nil }
+                                    .buttonStyle(.borderedProminent).controlSize(.small)
+                                Button("Dismiss") { self.suggestedName = nil }.buttonStyle(.link).font(.system(size: 10))
+                            }
+                        }.padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
+                    }
+                    if let nameSuggestionError {
+                        Text(nameSuggestionError).font(.system(size: 10)).foregroundStyle(.red).textSelection(.enabled)
+                    }
                     HStack {
                         Text("\(asset.fileExtension) · \(asset.sizeLabel)").font(.system(size: 10)).foregroundStyle(palette.secondary)
                         Spacer()
@@ -259,6 +291,7 @@ struct AssetInspector: View {
         .onChange(of: asset.descriptionText) { _, value in if focusedField != .caption { descriptionText = value ?? "" } }
         .onChange(of: asset.name) { _, value in if focusedField != .name { name = value } }
         .onChange(of: asset.notes) { _, value in if focusedField != .notes { notes = value } }
+        .onDisappear { nameSuggestionTask?.cancel() }
     }
 
     private func tagChipBackground(_ tag: String) -> Color {
@@ -293,5 +326,22 @@ struct AssetInspector: View {
             current.descriptionText = descriptionText
         }
         model.update(current)
+    }
+
+    private func requestNameSuggestion() {
+        guard !isSuggestingName else { return }
+        isSuggestingName = true
+        suggestedName = nil
+        nameSuggestionError = nil
+        nameSuggestionTask = Task {
+            defer { isSuggestingName = false; nameSuggestionTask = nil }
+            do {
+                suggestedName = try await model.suggestName(for: asset)
+            } catch is CancellationError {
+                // Leaving the inspector cancels the pending suggestion.
+            } catch {
+                nameSuggestionError = error.localizedDescription
+            }
+        }
     }
 }

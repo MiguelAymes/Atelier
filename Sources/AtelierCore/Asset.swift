@@ -60,6 +60,7 @@ public struct AssetFolder: Codable, Identifiable, Hashable, Sendable {
 
 public enum ImportOutcome: Sendable {
     case imported(Asset)
+    case repaired(Asset)
     case duplicate(Asset)
 }
 

@@ -76,6 +76,20 @@ private func importedAsset(_ fixture: Fixture) async throws -> Asset {
     }
 }
 
+@Test func nameSuggestionAndInstructionsSurviveOldLibraries() throws {
+    let settings = AutomationSettings()
+    var legacy = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+    legacy.removeValue(forKey: "namingInstructions")
+    let restored = try JSONDecoder().decode(AutomationSettings.self, from: JSONSerialization.data(withJSONObject: legacy))
+    #expect(restored.namingInstructions == nil)
+
+    let result = try LocalVisionClient.decodeAnalysis(content: """
+        {"description":"A red bird on a branch.","tags":["bird"],"category":"Animals","name":"  Red Bird on a Branch.webp  "}
+        """, settings: settings)
+    #expect(AssetNameSuggestion.from(result) == "Red Bird on a Branch")
+    #expect(AssetNameSuggestion.clean("\"Blue / Green\nStudy.png\"") == "Blue Green Study")
+}
+
 @Test func modelOutputDecodingSurvivesWrappedAndRelaxedPayloads() throws {
     var settings = AutomationSettings()
     settings.categories = ["Architecture", "Nature & landscapes"]

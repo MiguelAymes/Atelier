@@ -79,7 +79,21 @@ public actor LibraryRepository {
 
         let digest = try hash(source)
         if let row = try database.rows("SELECT payload FROM assets WHERE digest = ?", values: [digest]).first {
-            return .duplicate(try decoder.decode(Asset.self, from: Data(row[0].utf8)))
+            let existing = try decoder.decode(Asset.self, from: Data(row[0].utf8))
+            let stored = fileURL(for: existing)
+            var recoveredOriginal = false
+            if !FileManager.default.fileExists(atPath: stored.path) {
+                do {
+                    try FileManager.default.copyItem(at: source, to: stored)
+                    guard try hash(stored) == digest else { throw LibraryError.invalidFile(source.lastPathComponent) }
+                    recoveredOriginal = true
+                } catch {
+                    try? FileManager.default.removeItem(at: stored)
+                    throw error
+                }
+            }
+            let recoveredThumbnail = repairThumbnail(for: existing)
+            return recoveredOriginal || recoveredThumbnail ? .repaired(existing) : .duplicate(existing)
         }
         let id = UUID()
         let ext = source.pathExtension
@@ -106,19 +120,10 @@ public actor LibraryRepository {
             var width: Int?
             var height: Int?
             var colorHexes: [String]? = nil
-            if kind == .image, let imageSource = CGImageSourceCreateWithURL(destination as CFURL, nil) {
-                if let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any] {
-                    width = properties[kCGImagePropertyPixelWidth] as? Int
-                    height = properties[kCGImagePropertyPixelHeight] as? Int
-                }
-                let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 640, kCGImageSourceCreateThumbnailWithTransform: true]
-                if let image = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary),
-                   let target = CGImageDestinationCreateWithURL(thumbnail as CFURL, UTType.png.identifier as CFString, 1, nil) {
-                    CGImageDestinationAddImage(target, image, nil)
-                    _ = CGImageDestinationFinalize(target)
-                    colorHexes = DominantColors.extract(from: image)
-                }
+            if kind == .image {
+                (width, height, colorHexes) = MediaThumbnail.image(source: destination, destination: thumbnail)
+            } else if kind == .video {
+                (width, height) = MediaThumbnail.video(source: destination, destination: thumbnail)
             }
             let asset = Asset(id: id, name: source.deletingPathExtension().lastPathComponent,
                 originalName: source.lastPathComponent, storedName: storedName, kind: kind,
@@ -133,6 +138,15 @@ public actor LibraryRepository {
             try? FileManager.default.removeItem(at: thumbnail)
             throw error
         }
+    }
+
+    public func repairThumbnail(for asset: Asset) -> Bool {
+        let thumbnail = thumbnailURL(for: asset)
+        guard !FileManager.default.fileExists(atPath: thumbnail.path) else { return false }
+        let source = fileURL(for: asset)
+        if asset.kind == .video { _ = MediaThumbnail.video(source: source, destination: thumbnail) }
+        else if asset.kind == .image { _ = MediaThumbnail.image(source: source, destination: thumbnail) }
+        return FileManager.default.fileExists(atPath: thumbnail.path)
     }
 
     public func update(_ asset: Asset) throws {

@@ -37,10 +37,20 @@ public actor AssetAnalyzer {
 
         let image: CGImage
         if asset.kind == .video {
-            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: fileURL))
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 1536, height: 1536)
-            image = try await generator.image(at: .zero).image
+            let poster = fileURL.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Thumbnails").appendingPathComponent(asset.id.uuidString + ".png")
+            if let source = CGImageSourceCreateWithURL(poster as CFURL, nil),
+               let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                image = decoded
+            } else {
+                let video = AVURLAsset(url: fileURL)
+                let duration = (try? await video.load(.duration).seconds) ?? 0
+                let capture = duration.isFinite && duration > 0 ? min(10, duration / 3) : 0
+                let generator = AVAssetImageGenerator(asset: video)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 1536, height: 1536)
+                image = try await generator.image(at: CMTime(seconds: capture, preferredTimescale: 600)).image
+            }
         } else {
             guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
                   let decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, [
