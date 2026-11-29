@@ -10,6 +10,6 @@ struct PressScale: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.75 : 1)
-            .animation(.spring(duration: 0.16, bounce: 0), value: configuration.isPressed)
+            .animation(.spring(duration: 0.12, bounce: 0), value: configuration.isPressed)
     }
 }

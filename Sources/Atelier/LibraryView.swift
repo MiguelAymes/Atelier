@@ -378,7 +378,7 @@ struct LibraryView: View {
             }.buttonStyle(PressScale()).padding(.leading, 10).help("Toggle inspector · ⌥⌘I").accessibilityLabel("Toggle inspector")
         }
         .padding(.horizontal, 25).padding(.vertical, 15)
-        .animation(reduceMotion ? .spring(duration: 0.25, bounce: 0) : .spring(duration: 0.32, bounce: 0.25), value: model.kind)
+        .animation(reduceMotion ? .spring(duration: 0.18, bounce: 0) : .spring(duration: 0.22, bounce: 0.15), value: model.kind)
     }
 
     private var grid: some View {
