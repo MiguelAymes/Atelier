@@ -130,6 +130,7 @@ struct LibraryView: View {
     @FocusState private var searchFocused: Bool
     @FocusState private var gridFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var filterPill
 
     /// Reading `model.appearance` here makes the whole window re-render the
     /// moment the theme changes, and feeds the palette to every child view.
@@ -375,7 +376,9 @@ struct LibraryView: View {
             Button { model.showInspector.toggle() } label: {
                 Image(systemName: "sidebar.right").font(.system(size: 14))
             }.buttonStyle(PressScale()).padding(.leading, 10).help("Toggle inspector · ⌥⌘I").accessibilityLabel("Toggle inspector")
-        }.padding(.horizontal, 25).padding(.vertical, 15)
+        }
+        .padding(.horizontal, 25).padding(.vertical, 15)
+        .animation(reduceMotion ? .spring(duration: 0.25, bounce: 0) : .spring(duration: 0.32, bounce: 0.25), value: model.kind)
     }
 
     private var grid: some View {
@@ -557,8 +560,16 @@ struct LibraryView: View {
         Button { model.kind = kind } label: {
             Text(text).font(.system(size: 11, weight: model.kind == kind ? .medium : .regular))
                 .foregroundStyle(model.kind == kind ? palette.ink : palette.secondary)
-                .padding(.horizontal, 9).padding(.vertical, 6)
-                .background(model.kind == kind ? palette.selected.opacity(0.65) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background {
+                    // Tracking pill (after SwiftPieces' TrackingTabs): one
+                    // capsule matched across all tabs, so it slides and
+                    // stretches between their widths on a responsive spring.
+                    if model.kind == kind {
+                        Capsule().fill(palette.selected.opacity(0.7))
+                            .matchedGeometryEffect(id: "filterSelectionPill", in: filterPill)
+                    }
+                }
         }.buttonStyle(PressScale())
     }
 
