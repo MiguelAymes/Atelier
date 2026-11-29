@@ -76,6 +76,36 @@ private func importedAsset(_ fixture: Fixture) async throws -> Asset {
     }
 }
 
+@Test func modelOutputDecodingSurvivesWrappedAndRelaxedPayloads() throws {
+    var settings = AutomationSettings()
+    settings.categories = ["Architecture", "Nature & landscapes"]
+    let fenced = """
+        ```json
+        {"description":"A quiet courtyard.","tags":["courtyard","shade"],"category":"Architecture"}
+        ```
+        """
+    let fencedResult = try LocalVisionClient.decodeAnalysis(content: fenced, settings: settings)
+    #expect(fencedResult.generatedCategory == "Architecture")
+    #expect(fencedResult.generatedTags.contains("courtyard"))
+
+    let reasoned = """
+        <think>The image shows plants.</think>
+        Here is the JSON you asked for:
+        {"description":"Ferns beside a wall.","tags":"ferns, green, wall","category":"Nature & landscapes"} — hope this helps!
+        """
+    let reasonedResult = try LocalVisionClient.decodeAnalysis(content: reasoned, settings: settings)
+    #expect(reasonedResult.generatedTags.contains("ferns"))
+    #expect(reasonedResult.generatedCategory == "Nature & landscapes")
+
+    let missingCategory = "{\"description\":\"A shape.\",\"tags\":[\"circle\"]}"
+    let fallback = try LocalVisionClient.decodeAnalysis(content: missingCategory, settings: settings)
+    #expect(fallback.generatedCategory == "Uncategorized")
+
+    #expect(throws: AnalysisError.self) {
+        try LocalVisionClient.decodeAnalysis(content: "not json at all", settings: settings)
+    }
+}
+
 @Test func organizationSettingsArePerLibraryAndPersist() async throws {
     let first = try Fixture()
     let second = try Fixture()
