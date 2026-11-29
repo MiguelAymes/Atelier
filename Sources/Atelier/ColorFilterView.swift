@@ -13,12 +13,12 @@ struct ColorFilterChip: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Button { isPresented = true } label: { label }.buttonStyle(.plain)
+            Button { isPresented = true } label: { label }.buttonStyle(PressScale())
             if model.colorFilterActive {
                 Button { model.clearColorFilter() } label: {
                     Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
                 }
-                .buttonStyle(.plain).foregroundStyle(palette.secondary)
+                .buttonStyle(PressScale()).foregroundStyle(palette.secondary)
                 .frame(width: 16, height: 16).contentShape(Rectangle())
                 .help("Clear color filter")
                 .accessibilityLabel("Clear color filter")
@@ -44,8 +44,8 @@ struct ColorFilterChip: View {
             Text("Color").font(.system(size: 10, weight: .medium))
         }
         .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(model.colorFilterActive ? palette.selected.opacity(0.65) : .clear, in: RoundedRectangle(cornerRadius: 4))
-        .overlay(RoundedRectangle(cornerRadius: 4).stroke(model.colorFilterActive ? palette.accent.opacity(0.6) : .clear, lineWidth: 1))
+        .background(model.colorFilterActive ? palette.selected.opacity(0.65) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(model.colorFilterActive ? palette.accent.opacity(0.6) : .clear, lineWidth: 1))
         .foregroundStyle(model.colorFilterActive ? palette.ink : palette.secondary)
     }
 }
@@ -74,10 +74,10 @@ struct ColorSearchMenu: View {
                 }
             }
             HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 4)
+                RoundedRectangle(cornerRadius: 5)
                     .fill(currentColor)
                     .frame(width: 24, height: 20)
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.line))
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line))
                 TextField("#FF0000", text: $hexText)
                     .font(.system(size: 11, design: .monospaced)).textFieldStyle(.plain)
                     .onSubmit { apply(hexText) }
@@ -117,8 +117,8 @@ struct ColorSearchMenu: View {
                         .position(x: saturation * size.width, y: (1 - brightness) * size.height)
                 }
                 .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.line))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line))
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                     saturation = min(max(Double(value.location.x / size.width), 0), 1)
@@ -129,7 +129,7 @@ struct ColorSearchMenu: View {
             GeometryReader { geometry in
                 let height: CGFloat = 154
                 ZStack(alignment: .top) {
-                    RoundedRectangle(cornerRadius: 4)
+                    RoundedRectangle(cornerRadius: 5)
                         .fill(LinearGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
                             startPoint: .top, endPoint: .bottom))
                     Circle()
@@ -138,8 +138,8 @@ struct ColorSearchMenu: View {
                         .offset(y: CGFloat(hue) * height - 3)
                 }
                 .frame(width: 14, height: height)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.line))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line))
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                     hue = min(max(value.location.y / height, 0), 1)
@@ -186,7 +186,7 @@ struct ColorSearchMenu: View {
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(isActive(preset) ? palette.accent : palette.line,
                 lineWidth: isActive(preset) ? 2 : 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScale())
         .help(preset == nil ? "Clear color filter" : preset == "gray" ? "Grayscale images" : preset!)
         .accessibilityLabel(preset == nil ? "Clear color filter" : preset == "gray" ? "Grayscale images" : "Filter by \(preset!)")
     }

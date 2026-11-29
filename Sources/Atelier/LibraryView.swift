@@ -6,7 +6,7 @@ import AtelierCore
 /// Theme colors derived from the saved appearance settings. Injected into the
 /// view tree as an environment value so every view re-renders when the
 /// appearance changes, including live previews from Organization Settings.
-struct Palette {
+struct Palette: Equatable {
     let dark: Bool
     let canvas: Color
     let sidebar: Color
@@ -95,6 +95,7 @@ struct LibraryView: View {
     @State private var folderName = ""
     @FocusState private var searchFocused: Bool
     @FocusState private var gridFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Reading `model.appearance` here makes the whole window re-render the
     /// moment the theme changes, and feeds the palette to every child view.
@@ -115,15 +116,20 @@ struct LibraryView: View {
             }
             .frame(maxWidth: .infinity)
             if model.showInspector {
-                Divider()
+                Divider().transition(.opacity)
                 InspectorView(model: model).frame(width: 282)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                        removal: .opacity))
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.showInspector)
         .background(palette.canvas)
         .foregroundStyle(palette.ink)
         .tint(palette.accent)
         .environment(\.palette, palette)
         .preferredColorScheme(model.effectiveColorScheme)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: palette)
         .quickLookPreview($model.previewURL)
         .sheet(item: $model.previewVideoAsset) { asset in
             VideoPreviewView(url: model.repository.fileURL(for: asset), title: asset.name)
@@ -181,7 +187,7 @@ struct LibraryView: View {
                         EyebrowLabel("CATEGORIES")
                         Spacer()
                         Button { model.presentAutomationSettings = true } label: { Image(systemName: "gearshape").font(.system(size: 12)) }
-                            .buttonStyle(.plain).accessibilityLabel("Settings: categories, AI, and appearance").disabled(model.isOrganizing)
+                            .buttonStyle(PressScale()).accessibilityLabel("Settings: categories, AI, and appearance").disabled(model.isOrganizing)
                     }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
                     ForEach(model.categories, id: \.self) { category in
                         if model.count(for: .category(category)) > 0 {
@@ -197,13 +203,13 @@ struct LibraryView: View {
                         Spacer()
                         Button { folderName = ""; model.presentNewFolder = true } label: {
                             Image(systemName: "plus").font(.system(size: 12, weight: .medium))
-                        }.buttonStyle(.plain).help("New folder · ⇧⌘N").accessibilityLabel("New folder")
+                        }.buttonStyle(PressScale()).help("New folder · ⇧⌘N").accessibilityLabel("New folder")
                     }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
                     if model.folders.isEmpty {
                         Button { model.presentNewFolder = true } label: {
                             Label("Create your first folder", systemImage: "folder.badge.plus")
                                 .font(.system(size: 11)).foregroundStyle(palette.secondary)
-                        }.buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 8)
+                        }.buttonStyle(PressScale()).padding(.horizontal, 14).padding(.vertical, 8)
                     }
                     ForEach(model.folders) { folder in
                         navigationRow(folder.name, symbol: "folder", scope: .folder(folder.id))
@@ -234,7 +240,7 @@ struct LibraryView: View {
                     Spacer()
                     Image(systemName: "arrow.up.right").font(.system(size: 10))
                 }.padding(22)
-            }.buttonStyle(.plain).help("Open library in Finder")
+            }.buttonStyle(PressScale()).help("Open library in Finder")
         }.background(palette.sidebar)
     }
 
@@ -261,7 +267,7 @@ struct LibraryView: View {
                                 .background(palette.accent.opacity(0.22), in: Capsule())
                                 .overlay(Capsule().stroke(palette.accent.opacity(0.55)))
                             }
-                            .buttonStyle(.plain).foregroundStyle(palette.ink)
+                            .buttonStyle(PressScale()).foregroundStyle(palette.ink)
                             .help("Clear this tag filter")
                             .accessibilityLabel("Clear tag filter \(tag)")
                         }
@@ -288,7 +294,7 @@ struct LibraryView: View {
                 Button { model.chooseImport() } label: {
                     Label("Import assets", systemImage: "plus").font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 15).padding(.vertical, 10)
-                }.buttonStyle(.plain).foregroundStyle(palette.canvas).background(palette.accent, in: RoundedRectangle(cornerRadius: 6))
+                }.buttonStyle(PressScale()).foregroundStyle(palette.canvas).background(palette.accent, in: RoundedRectangle(cornerRadius: 5))
                     .disabled(model.isImporting).help("Import files or folders · ⌘I")
             }
             HStack(spacing: 10) {
@@ -297,14 +303,14 @@ struct LibraryView: View {
                     .textFieldStyle(.plain).font(.system(size: 12)).focused($searchFocused)
                 if !model.query.isEmpty {
                     Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(palette.secondary) }
-                        .buttonStyle(.plain).accessibilityLabel("Clear search")
+                        .buttonStyle(PressScale()).accessibilityLabel("Clear search")
                 } else {
                     Text("⌘ F").font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 11)
-            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(palette.line, lineWidth: 1))
+            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line, lineWidth: 1))
         }
         .padding(.horizontal, 28).padding(.top, 46).padding(.bottom, 23)
     }
@@ -323,7 +329,7 @@ struct LibraryView: View {
                 .menuStyle(.borderlessButton).fixedSize().help("Sort assets").accessibilityLabel("Sort assets")
             Button { model.showInspector.toggle() } label: {
                 Image(systemName: "sidebar.right").font(.system(size: 14))
-            }.buttonStyle(.plain).padding(.leading, 10).help("Toggle inspector · ⌥⌘I").accessibilityLabel("Toggle inspector")
+            }.buttonStyle(PressScale()).padding(.leading, 10).help("Toggle inspector · ⌥⌘I").accessibilityLabel("Toggle inspector")
         }.padding(.horizontal, 25).padding(.vertical, 15)
     }
 
@@ -462,7 +468,7 @@ struct LibraryView: View {
                 Spacer(minLength: 12)
                 if model.isOrganizing {
                     Button { model.cancelOrganization() } label: { Image(systemName: "stop.circle").font(.system(size: 13)) }
-                        .buttonStyle(.plain).help("Stop organization").accessibilityLabel("Stop organization")
+                        .buttonStyle(PressScale()).help("Stop organization").accessibilityLabel("Stop organization")
                 }
                 Image(systemName: "square.grid.3x3").font(.system(size: 10)).foregroundStyle(palette.secondary)
                 Slider(value: $model.thumbnailSize, in: 130...280).frame(width: 80).controlSize(.mini)
@@ -480,7 +486,7 @@ struct LibraryView: View {
                 Text(model.count(for: scope).formatted()).font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(palette.secondary)
             }.padding(.horizontal, 13).padding(.vertical, 10)
-                .background(model.scope == scope ? palette.selected : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .background(model.scope == scope ? palette.selected : .clear, in: RoundedRectangle(cornerRadius: 5))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(label)
     }
@@ -490,8 +496,8 @@ struct LibraryView: View {
             Text(text).font(.system(size: 11, weight: model.kind == kind ? .medium : .regular))
                 .foregroundStyle(model.kind == kind ? palette.ink : palette.secondary)
                 .padding(.horizontal, 9).padding(.vertical, 6)
-                .background(model.kind == kind ? palette.selected.opacity(0.65) : .clear, in: RoundedRectangle(cornerRadius: 4))
-        }.buttonStyle(.plain)
+                .background(model.kind == kind ? palette.selected.opacity(0.65) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        }.buttonStyle(PressScale())
     }
 
     @ViewBuilder private func assetMenu(_ asset: Asset) -> some View {
@@ -537,6 +543,8 @@ struct AssetCard: View {
     let selected: Bool
     let thumbnailRevision: Int
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -547,7 +555,7 @@ struct AssetCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 5))
                 if asset.kind != .image {
                     Image(systemName: asset.kind.symbol).font(.system(size: 11))
-                        .padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4)).padding(8)
+                        .padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5)).padding(8)
                 }
                 if asset.isFavorite {
                     Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(palette.accent)
@@ -568,8 +576,10 @@ struct AssetCard: View {
             }.font(.system(size: 9)).foregroundStyle(palette.secondary).lineLimit(1)
         }
         .padding(7)
-        .background(selected ? palette.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(selected ? palette.selected.opacity(0.5) : isHovered ? palette.selected.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? palette.accent.opacity(0.75) : .clear, lineWidth: 1.5))
+        .animation(reduceMotion ? nil : .spring(duration: 0.12, bounce: 0), value: selected)
+        .onHover { isHovered = $0 }
     }
 }
 
