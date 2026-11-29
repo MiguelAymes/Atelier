@@ -38,6 +38,8 @@ final class LibraryModel {
     var previewAnimatedAsset: Asset?
     var presentNewFolder = false
     var presentAutomationSettings = false
+    var toast: ToastMessage?
+    private var toastDismissTask: Task<Void, Never>?
     var automationSettings = AutomationSettings()
     var isOrganizing = false
     var organizingStatus = ""
@@ -344,15 +346,35 @@ final class LibraryModel {
     }
 
     func trashSelected() {
-        let count = selectedIDs.count
-        for id in selectedIDs { mutate(id) { $0.isTrashed = true } }
+        let ids = Array(selectedIDs)
+        for id in ids { mutate(id) { $0.isTrashed = true } }
         selectedIDs = []
-        status = "Moved \(count) \(count == 1 ? "asset" : "assets") to Trash. You can restore them from the sidebar."
+        status = "Moved \(ids.count) \(ids.count == 1 ? "asset" : "assets") to Trash. You can restore them from the sidebar."
+        showToast("Moved \(ids.count) \(ids.count == 1 ? "asset" : "assets") to Trash", actionTitle: "Undo") { [weak self] in
+            guard let self else { return }
+            for id in ids where self.assets.contains(where: { $0.id == id }) { self.mutate(id) { $0.isTrashed = false } }
+            self.status = "Restored \(ids.count) \(ids.count == 1 ? "asset" : "assets")."
+        }
     }
 
     func restoreSelected() {
-        for id in selectedIDs { mutate(id) { $0.isTrashed = false } }
+        let ids = Array(selectedIDs)
+        for id in ids { mutate(id) { $0.isTrashed = false } }
         selectedIDs = []
+        showToast("Restored \(ids.count) \(ids.count == 1 ? "asset" : "assets")")
+    }
+
+    /// Shows a toast, replacing any current one; auto-dismisses after five
+    /// seconds unless replaced or acted on first.
+    func showToast(_ text: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+        toastDismissTask?.cancel()
+        toast = ToastMessage(text: text, actionTitle: actionTitle, action: action)
+        let id = toast!.id
+        toastDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self, self.toast?.id == id else { return }
+            self.toast = nil
+        }
     }
 
     func createFolder(_ name: String) async {
