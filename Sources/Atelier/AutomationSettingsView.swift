@@ -45,7 +45,7 @@ struct AutomationSettingsView: View {
         _initialAppearance = State(initialValue: model.appearance)
     }
 
-    private var palette: Palette { Palette(settings: model.appearance) }
+    private var palette: Palette { Palette(settings: model.appearance, systemDark: model.systemIsDark) }
     private var selectedAccount: ChatGPTAccountInfo? { accounts.first { $0.id == draft.chatGPTAccountID } }
     private var connection: Binding<APIConnectionSettings> {
         Binding(get: { draft.connection(for: draft.engine) }, set: { draft.setConnection($0, for: draft.engine) })
@@ -134,7 +134,7 @@ struct AutomationSettingsView: View {
         }
         .padding(28).frame(width: 640)
         .background(palette.canvas).foregroundStyle(palette.ink).tint(palette.accent)
-        .preferredColorScheme(model.appearance?.colorScheme)
+        .preferredColorScheme(model.effectiveColorScheme)
         .disabled(model.isOrganizing)
         .task { await refreshAccounts(); refreshKeyStatus() }
         .onDisappear {

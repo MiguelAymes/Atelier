@@ -45,7 +45,32 @@ final class LibraryModel {
     private var automationSuspended = false
     private var saveTask: Task<Void, Never>?
 
-    init(repository: LibraryRepository) { self.repository = repository }
+    /// The macOS system appearance, read from the system preference rather
+    /// than `NSApp.effectiveAppearance` — that value reflects any override
+    /// this app applied via `preferredColorScheme`, so it cannot be used to
+    /// resolve the "System" theme (e.g. Light → System while macOS is dark).
+    var systemIsDark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+    // Token is only passed to the thread-safe removeObserver(_:), so the
+    // unsafe isolation escape is bounded to that call in deinit.
+    nonisolated(unsafe) private var systemAppearanceObserver: NSObjectProtocol?
+
+    init(repository: LibraryRepository) {
+        self.repository = repository
+        systemAppearanceObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            let isDark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+            MainActor.assumeIsolated { self?.systemIsDark = isDark }
+        }
+    }
+
+    deinit {
+        if let systemAppearanceObserver {
+            DistributedNotificationCenter.default().removeObserver(systemAppearanceObserver)
+        }
+    }
 
     var visibleAssets: [Asset] {
         let result = assets.filter { asset in

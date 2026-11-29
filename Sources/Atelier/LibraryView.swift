@@ -36,10 +36,13 @@ struct Palette {
     }
 }
 
-@MainActor extension Palette {
-    /// Resolves the "system" color scheme against the current macOS appearance.
-    init(settings: AutomationSettings?) {
-        self.init(settings: settings, systemDark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+@MainActor extension LibraryModel {
+    /// Always resolves to a concrete scheme: the saved theme, or the live
+    /// macOS appearance for "System". Passing an explicit value keeps the
+    /// window from staying stuck on a previous `preferredColorScheme`
+    /// override when switching back to System.
+    var effectiveColorScheme: ColorScheme {
+        appearance?.colorScheme ?? (systemIsDark ? .dark : .light)
     }
 }
 
@@ -93,7 +96,8 @@ struct LibraryView: View {
 
     /// Reading `model.appearance` here makes the whole window re-render the
     /// moment the theme changes, and feeds the palette to every child view.
-    private var palette: Palette { Palette(settings: model.appearance) }
+    /// `model.systemIsDark` is read too, so "System" tracks macOS live.
+    private var palette: Palette { Palette(settings: model.appearance, systemDark: model.systemIsDark) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -117,7 +121,7 @@ struct LibraryView: View {
         .foregroundStyle(palette.ink)
         .tint(palette.accent)
         .environment(\.palette, palette)
-        .preferredColorScheme(model.appearance?.colorScheme)
+        .preferredColorScheme(model.effectiveColorScheme)
         .quickLookPreview($model.previewURL)
         .alert("Something needs your attention", isPresented: Binding(
             get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }

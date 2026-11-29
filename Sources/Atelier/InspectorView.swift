@@ -5,7 +5,7 @@ import AtelierCore
 struct InspectorView: View {
     @Bindable var model: LibraryModel
 
-    private var palette: Palette { Palette(settings: model.appearance) }
+    private var palette: Palette { Palette(settings: model.appearance, systemDark: model.systemIsDark) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -77,7 +77,7 @@ struct AssetInspector: View {
     @FocusState private var focusedField: Field?
     enum Field { case name, tags, notes, caption }
 
-    private var palette: Palette { Palette(settings: model.appearance) }
+    private var palette: Palette { Palette(settings: model.appearance, systemDark: model.systemIsDark) }
 
     init(model: LibraryModel, asset: Asset) {
         self.model = model
