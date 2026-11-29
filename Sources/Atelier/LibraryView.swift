@@ -28,7 +28,9 @@ struct Palette {
         let raw = textHex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         let value = raw.count == 6 ? (UInt64(raw, radix: 16) ?? 0x2B302B) : 0x2B302B
         let luminance = (Double((value >> 16) & 255) * 0.2126 + Double((value >> 8) & 255) * 0.7152 + Double(value & 255) * 0.0722) / 255
-        ink = dark && luminance < 0.55 ? Color(hex: "#ECEEEB") : Color(hex: textHex)
+        if dark && luminance < 0.55 { ink = Color(hex: "#ECEEEB") }
+        else if !dark && luminance > 0.65 { ink = Color(hex: "#2B302B") }
+        else { ink = Color(hex: textHex) }
         secondary = Color(hex: dark ? "#A6ADA5" : "#6E7069")
         accent = Color(hex: settings?.accentHex ?? "#4C634D")
         selected = Color(hex: dark ? "#39443A" : "#DCE3D5")

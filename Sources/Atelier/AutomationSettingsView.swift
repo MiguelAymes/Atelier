@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import AtelierCore
 import UniformTypeIdentifiers
 
@@ -107,10 +108,18 @@ struct AutomationSettingsView: View {
                         Picker("Color theme", selection: Binding(get: { draft.colorSchemeName ?? "system" }, set: { draft.colorSchemeName = $0 })) {
                             Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
                         }.pickerStyle(.segmented)
-                        TextField("Accent color (hex, e.g. #4C634D)", text: Binding(get: { draft.accentHex ?? "#4C634D" }, set: { draft.accentHex = $0 }))
-                            .textFieldStyle(.plain).padding(9).background(palette.sidebar, in: RoundedRectangle(cornerRadius: 6))
-                        TextField("Text color (hex, e.g. #2B302B)", text: Binding(get: { draft.textHex ?? "#2B302B" }, set: { draft.textHex = $0 }))
-                            .textFieldStyle(.plain).padding(9).background(palette.sidebar, in: RoundedRectangle(cornerRadius: 6))
+                        colorRow(
+                            title: "Accent",
+                            description: "Buttons, links, favorites, ratings, and selection highlights.",
+                            defaultHex: "#4C634D",
+                            selection: $draft.accentHex
+                        )
+                        colorRow(
+                            title: "Text",
+                            description: "Primary text color. A choice that would be unreadable on the theme background falls back to the theme ink.",
+                            defaultHex: "#2B302B",
+                            selection: $draft.textHex
+                        )
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         EyebrowLabel("CATEGORIES · RENAME, DRAG, DELETE")
@@ -293,6 +302,46 @@ struct AutomationSettingsView: View {
             }
             Text("Ollama must be running with an image-capable local model. Images stay on this Mac.").font(.system(size: 11)).foregroundStyle(palette.secondary)
         }
+    }
+
+    /// One labeled custom-color row: swatch, what it controls, the system
+    /// color picker, an editable hex field, and a reset to the default.
+    /// The picker and the hex field edit the same value, and both preview
+    /// live through the existing appearance onChange chain.
+    private func colorRow(title: String, description: String, defaultHex: String, selection: Binding<String?>) -> some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 4)
+                .fill(Color(hex: selection.wrappedValue ?? defaultHex))
+                .frame(width: 26, height: 18)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(palette.line))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 11, weight: .medium))
+                Text(description).font(.system(size: 10)).foregroundStyle(palette.secondary)
+            }
+            Spacer()
+            ColorPicker(title, selection: Binding(
+                get: { Color(hex: selection.wrappedValue ?? defaultHex) },
+                set: { selection.wrappedValue = hexString(from: $0) ?? selection.wrappedValue }
+            ), supportsOpacity: false).labelsHidden()
+            TextField(defaultHex, text: Binding(
+                get: { selection.wrappedValue ?? defaultHex },
+                set: { selection.wrappedValue = $0 }
+            ))
+            .textFieldStyle(.plain).font(.system(size: 11, design: .monospaced))
+            .frame(width: 88).padding(6)
+            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
+            Button("Reset") { selection.wrappedValue = nil }
+                .buttonStyle(.link).font(.system(size: 10))
+                .help("Back to \(defaultHex)")
+        }
+    }
+
+    private func hexString(from color: Color) -> String? {
+        guard let ns = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+        let r = Int((ns.redComponent * 255).rounded())
+        let g = Int((ns.greenComponent * 255).rounded())
+        let b = Int((ns.blueComponent * 255).rounded())
+        return String(format: "#%02X%02X%02X", r, g, b)
     }
 
     private func assetCount(for category: String) -> Int {
