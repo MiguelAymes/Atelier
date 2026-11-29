@@ -311,6 +311,7 @@ struct LibraryView: View {
 
     private var filters: some View {
         HStack(spacing: 4) {
+            ColorFilterChip(model: model).padding(.trailing, 4)
             filterButton("All", kind: nil)
             ForEach([AssetKind.image, .video, .audio, .font, .document], id: \.self) { kind in
                 filterButton(kind == .image ? "Images" : kind == .audio ? "Audio" : kind.label + "s", kind: kind)

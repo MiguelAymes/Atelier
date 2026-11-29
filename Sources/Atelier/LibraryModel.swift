@@ -20,6 +20,9 @@ final class LibraryModel {
     var scope: LibraryScope = .all
     var query = ""
     var kind: AssetKind?
+    var colorFilterHex: String?
+    var colorAccuracy = ColorSearch.defaultAccuracy
+    var colorFilterGrayscale = false
     var sort: AssetSort = .newest
     var selectedIDs: Set<UUID> = []
     var thumbnailSize: Double = 190
@@ -88,7 +91,7 @@ final class LibraryModel {
             case .tag(let tag): inScope = !asset.isTrashed && asset.tags.contains(tag)
             case .category(let category): inScope = !asset.isTrashed && (asset.category ?? "Uncategorized") == category
             }
-            return inScope && (kind == nil || asset.kind == kind) && asset.matches(query)
+            return inScope && (kind == nil || asset.kind == kind) && asset.matches(query) && matchesColorFilter(asset)
         }
         return result.sorted {
             switch sort {
@@ -101,6 +104,18 @@ final class LibraryModel {
     }
 
     var selectedAsset: Asset? { assets.first { selectedIDs.contains($0.id) } }
+    var colorFilterActive: Bool { colorFilterHex != nil || colorFilterGrayscale }
+
+    private func matchesColorFilter(_ asset: Asset) -> Bool {
+        if colorFilterGrayscale { return ColorSearch.isGrayscale(hexes: asset.colorHexes) }
+        guard let colorFilterHex else { return true }
+        return ColorSearch.matches(hexes: asset.colorHexes, query: colorFilterHex, accuracy: colorAccuracy)
+    }
+
+    func clearColorFilter() {
+        colorFilterHex = nil
+        colorFilterGrayscale = false
+    }
     var activeAssets: [Asset] { assets.filter { !$0.isTrashed } }
     var tags: [String] { Array(Set(activeAssets.flatMap(\.tags))).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
     var categories: [String] {
