@@ -197,17 +197,6 @@ struct AssetInspector: View {
                 }
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
-                    EyebrowLabel("RATING")
-                    HStack(spacing: 8) {
-                        ForEach(1...5, id: \.self) { rating in
-                            Button { model.mutate(asset.id) { $0.rating = $0.rating == rating ? 0 : rating } } label: {
-                                Image(systemName: asset.rating >= rating ? "star.fill" : "star")
-                                    .font(.system(size: 14)).foregroundStyle(asset.rating >= rating ? palette.accent : palette.secondary.opacity(0.6))
-                            }.buttonStyle(PressScale()).accessibilityLabel("\(rating) stars").help("Rate \(rating) stars; click again to clear")
-                        }
-                    }
-                }
-                VStack(alignment: .leading, spacing: 10) {
                     EyebrowLabel("TAGS")
                     if !asset.tags.isEmpty {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 6)], alignment: .leading, spacing: 6) {

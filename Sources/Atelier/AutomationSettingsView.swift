@@ -153,7 +153,7 @@ struct AutomationSettingsView: View {
                         )
                         colorRow(
                             title: "Accent",
-                            description: "Buttons, links, favorites, ratings, and selection highlights.",
+                            description: "Buttons, links, favorites, and selection highlights.",
                             defaultHex: "#4C634D",
                             selection: $draft.accentHex
                         )
