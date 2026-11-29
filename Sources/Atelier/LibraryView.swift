@@ -22,19 +22,53 @@ struct Palette: Equatable {
         case "light": dark = false
         default: dark = systemDark
         }
-        canvas = Color(hex: dark ? "#202220" : "#F9F8F4")
-        sidebar = Color(hex: dark ? "#292C29" : "#F1EFEA")
+        let customBackground = settings?.backgroundHex
+        let canvasHex = customBackground ?? (dark ? "#202220" : "#F9F8F4")
+        canvas = Color(hex: canvasHex)
+        // Panels derive a matching shade from a custom background: slightly
+        // lighter on dark themes, slightly darker on light ones.
+        if let customBackground {
+            let nudge = Self.blend(canvasHex, with: dark ? "#FFFFFF" : "#000000", amount: dark ? 0.05 : 0.035)
+            sidebar = Color(hex: nudge)
+        } else {
+            sidebar = Color(hex: dark ? "#292C29" : "#F1EFEA")
+        }
+        // Text readability is judged against the actual background, so a
+        // light text choice over a light custom background falls back.
+        let canvasLuminance = Self.luminance(canvasHex)
         let textHex = settings?.textHex ?? (dark ? "#ECEEEB" : "#2B302B")
-        let raw = textHex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-        let value = raw.count == 6 ? (UInt64(raw, radix: 16) ?? 0x2B302B) : 0x2B302B
-        let luminance = (Double((value >> 16) & 255) * 0.2126 + Double((value >> 8) & 255) * 0.7152 + Double(value & 255) * 0.0722) / 255
-        if dark && luminance < 0.55 { ink = Color(hex: "#ECEEEB") }
-        else if !dark && luminance > 0.65 { ink = Color(hex: "#2B302B") }
-        else { ink = Color(hex: textHex) }
+        let inkHex: String
+        if canvasLuminance > 0.5 && Self.luminance(textHex) > 0.6 { inkHex = "#2B302B" }
+        else if canvasLuminance <= 0.5 && Self.luminance(textHex) < 0.55 { inkHex = "#ECEEEB" }
+        else { inkHex = textHex }
+        ink = Color(hex: inkHex)
         secondary = Color(hex: dark ? "#A6ADA5" : "#6E7069")
         accent = Color(hex: settings?.accentHex ?? "#4C634D")
-        selected = Color(hex: dark ? "#39443A" : "#DCE3D5")
+        // Selection tint derives from the custom background toward its ink;
+        // the built-in themes keep their tuned constants.
+        if let customBackground {
+            selected = Color(hex: Self.blend(canvasHex, with: inkHex, amount: 0.16))
+        } else {
+            selected = Color(hex: dark ? "#39443A" : "#DCE3D5")
+        }
         line = (dark ? Color.white : Color.black).opacity(0.12)
+    }
+
+    private static func channels(_ hex: String) -> (Double, Double, Double)? {
+        let raw = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard raw.count == 6, let value = UInt64(raw, radix: 16) else { return nil }
+        return (Double((value >> 16) & 255), Double((value >> 8) & 255), Double(value & 255))
+    }
+
+    private static func luminance(_ hex: String) -> Double {
+        guard let rgb = channels(hex) else { return 0 }
+        return (rgb.0 * 0.2126 + rgb.1 * 0.7152 + rgb.2 * 0.0722) / 255
+    }
+
+    private static func blend(_ base: String, with overlay: String, amount: Double) -> String {
+        guard let from = channels(base), let to = channels(overlay) else { return base }
+        func mix(_ a: Double, _ b: Double) -> Int { min(255, max(0, Int((a + (b - a) * amount).rounded()))) }
+        return String(format: "#%02X%02X%02X", mix(from.0, to.0), mix(from.1, to.1), mix(from.2, to.2))
     }
 }
 

@@ -82,6 +82,7 @@ private func importedAsset(_ fixture: Fixture) async throws -> Asset {
     legacy.removeValue(forKey: "namingInstructions")
     let restored = try JSONDecoder().decode(AutomationSettings.self, from: JSONSerialization.data(withJSONObject: legacy))
     #expect(restored.namingInstructions == nil)
+    #expect(restored.backgroundHex == nil)
 
     let result = try LocalVisionClient.decodeAnalysis(content: """
         {"description":"A red bird on a branch.","tags":["bird"],"category":"Animals","name":"  Red Bird on a Branch.webp  "}

@@ -146,6 +146,12 @@ struct AutomationSettingsView: View {
                             Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
                         }.pickerStyle(.segmented)
                         colorRow(
+                            title: "Background",
+                            description: "Main window background. Panels and selection derive matching shades.",
+                            defaultHex: draft.colorSchemeName == "light" ? "#F9F8F4" : "#202220",
+                            selection: $draft.backgroundHex
+                        )
+                        colorRow(
                             title: "Accent",
                             description: "Buttons, links, favorites, ratings, and selection highlights.",
                             defaultHex: "#4C634D",
@@ -242,6 +248,7 @@ struct AutomationSettingsView: View {
             if !savedAppearance, let initialAppearance { model.previewAppearance(initialAppearance) }
         }
         .onChange(of: draft.colorSchemeName) { _, _ in model.previewAppearance(draft) }
+        .onChange(of: draft.backgroundHex) { _, _ in model.previewAppearance(draft) }
         .onChange(of: draft.accentHex) { _, _ in model.previewAppearance(draft) }
         .onChange(of: draft.textHex) { _, _ in model.previewAppearance(draft) }
         .onChange(of: draft.engine) { _, _ in
