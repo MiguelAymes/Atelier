@@ -48,25 +48,82 @@ public struct LocalVisionClient: Sendable {
         """
         let body: [String: Any] = ["model": settings.model, "stream": false, "format": schema,
             "messages": [["role": "user", "content": prompt, "images": [image.base64EncodedString()]]],
-            "options": ["temperature": 0.1, "num_predict": 500, "num_ctx": 4096], "keep_alive": "5m"]
-        let data = try await send(path: "api/chat", body: body, timeout: 240)
+            "options": ["temperature": 0.1, "num_predict": 600, "num_ctx": 8192], "keep_alive": "5m"]
         struct Response: Decodable {
             struct Message: Decodable { let content: String }
             let message: Message
         }
-        let response = try JSONDecoder().decode(Response.self, from: data)
-        return try Self.decodeAnalysis(content: response.message.content, settings: settings)
+        func performChat() async throws -> String {
+            let data = try await send(path: "api/chat", body: body, timeout: 240)
+            return try JSONDecoder().decode(Response.self, from: data).message.content
+        }
+        let content = try await performChat()
+        do { return try Self.decodeAnalysis(content: content, settings: settings) }
+        catch is AnalysisError {
+            // One automatic retry: transient wrapping or truncation of the
+            // JSON payload is common and a second sample usually decodes.
+            return try Self.decodeAnalysis(content: try await performChat(), settings: settings)
+        }
     }
 
+    /// Decodes the model's answer. Local models occasionally wrap the JSON in
+    /// a markdown fence, prefix a reasoning block, or surround it with prose,
+    /// and sometimes return tags as one comma-separated string — each of
+    /// those is recoverable, so several candidate payloads are tried before
+    /// giving up. Only a missing or empty description is fatal.
     public static func decodeAnalysis(content: String, settings: AutomationSettings) throws -> AssetAnalysis {
-        struct Output: Decodable { let description: String; let tags: [String]; let category: String }
-        let output: Output
-        do { output = try JSONDecoder().decode(Output.self, from: Data(content.utf8)) }
-        catch { throw AnalysisError.invalidResponse }
-        guard !output.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AnalysisError.invalidResponse }
-        let category = settings.validCategories.contains(output.category) ? output.category : "Uncategorized"
-        return AssetAnalysis(engine: "Ollama · " + settings.model, description: output.description,
-            category: category, tags: output.tags)
+        struct Output: Decodable {
+            let description: String?
+            let tags: Tags?
+            let category: String?
+        }
+        enum Tags: Decodable {
+            case list([String]); case text(String)
+            init(from decoder: Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                if let values = try? container.decode([String].self) { self = .list(values) }
+                else if let value = try? container.decode(String.self) { self = .text(value) }
+                else { self = .list([]) }
+            }
+            var values: [String] {
+                switch self {
+                case .list(let values): return values
+                case .text(let value): return value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                }
+            }
+        }
+        let output = jsonCandidates(from: content).lazy.compactMap { try? JSONDecoder().decode(Output.self, from: Data($0.utf8)) }.first
+        guard let output,
+              let description = output.description?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !description.isEmpty else { throw AnalysisError.invalidResponse(failureDetail(content: content)) }
+        let category = output.category.flatMap { settings.validCategories.contains($0) ? $0 : nil } ?? "Uncategorized"
+        return AssetAnalysis(engine: "Ollama · " + settings.model, description: description,
+            category: category, tags: output.tags?.values ?? [])
+    }
+
+    /// Payload variants to try decoding, most literal first: the content as
+    /// returned, then with any reasoning block or markdown fence stripped,
+    /// then the outermost `{ … }` substring if prose still surrounds it.
+    private static func jsonCandidates(from content: String) -> [String] {
+        var candidates = [content]
+        var text = content
+        if let end = text.range(of: "</think>") { text = String(text[end.upperBound...]) }
+        if let fence = text.range(of: "```") {
+            var remainder = Substring(text[fence.upperBound...])
+            while let first = remainder.first, first == "\n" || first == "\r" { remainder = remainder.dropFirst() }
+            if let closing = remainder.range(of: "```") { text = String(remainder[..<closing.lowerBound]) }
+        }
+        candidates.append(text)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let start = trimmed.firstIndex(of: "{"), let end = trimmed.lastIndex(of: "}"), start < end {
+            candidates.append(String(trimmed[start...end]))
+        }
+        return candidates
+    }
+
+    private static func failureDetail(content: String) -> String {
+        let sample = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return sample.isEmpty ? "the model returned no content" : "received: " + String(sample.prefix(160))
     }
 
     private func send(path: String, body: [String: Any]? = nil, timeout: TimeInterval = 10) async throws -> Data {

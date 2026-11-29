@@ -8,13 +8,15 @@ public enum AnalysisError: LocalizedError {
     case unsupportedImage
     case recognitionFailed(String)
     case localModelUnavailable(String)
-    case invalidResponse
+    case invalidResponse(String)
     public var errorDescription: String? {
         switch self {
         case .unsupportedImage: "This format cannot be decoded for visual analysis on this Mac."
         case .recognitionFailed(let message): "On-device recognition failed: \(message)"
         case .localModelUnavailable(let message): message
-        case .invalidResponse: "The model returned an incomplete description. Try organizing this asset again."
+        case .invalidResponse(let detail):
+            detail.isEmpty ? "The model returned an incomplete description. Try organizing this asset again."
+                : "The model returned an incomplete description (\(detail)). Try organizing this asset again."
         }
     }
 }
