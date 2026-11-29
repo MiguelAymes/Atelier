@@ -169,13 +169,21 @@ struct AssetInspector: View {
                     VStack(alignment: .leading, spacing: 10) {
                         EyebrowLabel("COLORS")
                         HStack(spacing: 7) {
-                            ForEach(hexes, id: \.self) { hex in
-                                Circle().fill(Color(hex: hex)).frame(width: 17, height: 17)
-                                    .overlay(Circle().stroke(palette.line))
-                                    .help("Dominant color \(hex)")
+                            ForEach(hexes.prefix(6), id: \.self) { hex in
+                                Button {
+                                    model.colorFilterGrayscale = false
+                                    model.colorFilterHex = hex
+                                } label: {
+                                    Circle().fill(Color(hex: hex)).frame(width: 17, height: 17)
+                                        .overlay(Circle().stroke(model.colorFilterHex == hex ? palette.accent : palette.line,
+                                            lineWidth: model.colorFilterHex == hex ? 2 : 1))
+                                }
+                                .buttonStyle(.plain)
+                                .help("Show images with this color (accuracy \(model.colorAccuracy))")
+                                .accessibilityLabel("Filter by color \(hex)")
                             }
                         }
-                        Text("Up to six dominant colors, chosen for contrast.").font(.system(size: 9)).foregroundStyle(palette.secondary)
+                        Text("Click a color to find images like it.").font(.system(size: 9)).foregroundStyle(palette.secondary)
                     }
                 }
                 VStack(alignment: .leading, spacing: 10) {

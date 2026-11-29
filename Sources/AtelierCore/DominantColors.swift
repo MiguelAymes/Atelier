@@ -14,7 +14,7 @@ public enum DominantColors {
     /// handful of near-identical shades; the distance rule spreads the picks
     /// across the palette while still ranking by how much of the image each
     /// color covers. Near-transparent pixels are ignored.
-    public static func extract(from image: CGImage, limit: Int = 6, minDeltaE: Double = 25) -> [String] {
+    public static func extract(from image: CGImage, limit: Int = 12, minDeltaE: Double = 25) -> [String] {
         guard limit > 0, let bitmap = rgba8Bitmap(from: image) else { return [] }
         struct Bucket { var count = 0; var red = 0.0, green = 0.0, blue = 0.0 }
         var buckets: [Int: Bucket] = [:]
@@ -39,11 +39,11 @@ public enum DominantColors {
         let candidates = buckets.values
             .filter { $0.count >= floor }
             .sorted { $0.count > $1.count }
-            .map { (count: $0.count, lab: labColor(red: $0.red / Double($0.count), green: $0.green / Double($0.count), blue: $0.blue / Double($0.count)),
+            .map { (count: $0.count, lab: ColorMath.labColor(red: $0.red / Double($0.count), green: $0.green / Double($0.count), blue: $0.blue / Double($0.count)),
                     hex: hexString(red: $0.red / Double($0.count), green: $0.green / Double($0.count), blue: $0.blue / Double($0.count))) }
         var picked: [(count: Int, lab: (l: Double, a: Double, b: Double), hex: String)] = []
         for candidate in candidates where picked.count < limit {
-            if picked.allSatisfy({ deltaE(candidate.lab, $0.lab) >= minDeltaE }) { picked.append(candidate) }
+            if picked.allSatisfy({ ColorMath.deltaE(candidate.lab, $0.lab) >= minDeltaE }) { picked.append(candidate) }
         }
         return picked.map(\.hex)
     }
@@ -51,7 +51,7 @@ public enum DominantColors {
     /// Reads the image at `url` (typically a generated thumbnail) and
     /// extracts its colors. Returns an empty list when the file is missing
     /// or unreadable.
-    public static func extract(fromFile url: URL, limit: Int = 6) -> [String] {
+    public static func extract(fromFile url: URL, limit: Int = 12) -> [String] {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true] as CFDictionary)
         else { return [] }
@@ -71,21 +71,5 @@ public enum DominantColors {
 
     private static func hexString(red: Double, green: Double, blue: Double) -> String {
         String(format: "#%02X%02X%02X", Int(red.rounded()), Int(green.rounded()), Int(blue.rounded()))
-    }
-
-    private static func labColor(red: Double, green: Double, blue: Double) -> (l: Double, a: Double, b: Double) {
-        func linear(_ channel: Double) -> Double {
-            channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
-        }
-        let r = linear(red / 255), g = linear(green / 255), b = linear(blue / 255)
-        let x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
-        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        let z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
-        func f(_ t: Double) -> Double { t > 0.008856 ? cbrt(t) : (7.787 * t + 16 / 116) }
-        return (116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z)))
-    }
-
-    private static func deltaE(_ lhs: (l: Double, a: Double, b: Double), _ rhs: (l: Double, a: Double, b: Double)) -> Double {
-        ((lhs.l - rhs.l) * (lhs.l - rhs.l) + (lhs.a - rhs.a) * (lhs.a - rhs.a) + (lhs.b - rhs.b) * (lhs.b - rhs.b)).squareRoot()
     }
 }

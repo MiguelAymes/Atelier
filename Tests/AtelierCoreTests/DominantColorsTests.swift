@@ -79,7 +79,7 @@ private func channels(_ hex: String) -> (Int, Int, Int)? {
     }
     let hexes = try #require(asset.colorHexes)
     #expect(!hexes.isEmpty)
-    #expect(hexes.count <= 6)
+    #expect(hexes.count <= 12)
     let got = try #require(channels(hexes[0]))
     #expect(abs(got.0 - 166) <= 2 && abs(got.1 - 77) <= 2 && abs(got.2 - 51) <= 2)
 }
