@@ -10,6 +10,10 @@ struct Palette: Equatable {
     let dark: Bool
     let canvas: Color
     let sidebar: Color
+    /// Floating surfaces (palette, previews, popovers, toasts): a step above
+    /// the canvas so they separate from the window behind their scrim —
+    /// lighter than the background in dark mode, near-white in light mode.
+    let elevated: Color
     let ink: Color
     let secondary: Color
     let accent: Color
@@ -33,6 +37,7 @@ struct Palette: Equatable {
         } else {
             sidebar = Color(hex: dark ? "#292C29" : "#F1EFEA")
         }
+        elevated = Color(hex: Self.blend(canvasHex, with: "#FFFFFF", amount: dark ? 0.07 : 0.65))
         // Text readability is judged against the actual background, so a
         // light text choice over a light custom background falls back.
         let canvasLuminance = Self.luminance(canvasHex)
@@ -624,6 +629,7 @@ struct LibraryView: View {
                 .onTapGesture(perform: dismiss)
                 .accessibilityLabel("Close preview")
             content()
+                .background(palette.elevated)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
                 .transition(.asymmetric(

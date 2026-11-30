@@ -34,7 +34,7 @@ struct ToastView: View {
             .accessibilityLabel("Dismiss notification")
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(palette.sidebar, in: Capsule())
+        .background(palette.elevated, in: Capsule())
         .overlay(Capsule().stroke(palette.line))
         .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
         .padding(.bottom, 14)

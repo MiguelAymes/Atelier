@@ -86,7 +86,7 @@ struct CommandPalette: View {
             }
         }
         .frame(width: 540)
-        .background(palette.canvas, in: RoundedRectangle(cornerRadius: 12))
+        .background(palette.elevated, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.line))
         .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
         .onAppear { fieldFocused = true }
