@@ -61,6 +61,7 @@ struct CommandPalette: View {
                 TextField("Search commands, categories, folders, tags…", text: $query)
                     .textFieldStyle(.plain).font(.system(size: 14))
                     .foregroundStyle(palette.ink)
+                    .tint(palette.accent)
                     .focused($fieldFocused)
                     .onSubmit { run(matches.indices.contains(selection) ? matches[selection] : matches.first) }
                 Text("esc").font(.system(size: 9, design: .monospaced)).foregroundStyle(palette.secondary)

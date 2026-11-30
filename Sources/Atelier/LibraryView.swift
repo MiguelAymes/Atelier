@@ -37,7 +37,7 @@ struct Palette: Equatable {
         } else {
             sidebar = Color(hex: dark ? "#292C29" : "#F1EFEA")
         }
-        elevated = Color(hex: Self.blend(canvasHex, with: "#FFFFFF", amount: dark ? 0.07 : 0.65))
+        elevated = Color(hex: Self.blend(canvasHex, with: "#FFFFFF", amount: dark ? 0.07 : 0.3))
         // Text readability is judged against the actual background, so a
         // light text choice over a light custom background falls back.
         let canvasLuminance = Self.luminance(canvasHex)
