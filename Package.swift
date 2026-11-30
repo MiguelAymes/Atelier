@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Atelier",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v15)],
     products: [.executable(name: "Atelier", targets: ["Atelier"])],
     targets: [
         .target(name: "AtelierCore"),

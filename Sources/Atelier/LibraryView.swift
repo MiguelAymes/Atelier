@@ -131,6 +131,7 @@ struct LibraryView: View {
     @FocusState private var gridFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var filterPill
+    @Namespace private var densityPill
 
     /// Reading `model.appearance` here makes the whole window re-render the
     /// moment the theme changes, and feeds the palette to every child view.
@@ -368,6 +369,7 @@ struct LibraryView: View {
             ForEach([AssetKind.image, .video, .audio, .font, .document], id: \.self) { kind in
                 filterButton(kind == .image ? "Images" : kind == .audio ? "Audio" : kind.label + "s", kind: kind)
             }
+            densityControl
             Spacer(minLength: 8)
             Menu {
                 Picker("Sort by", selection: $model.sort) { ForEach(AssetSort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
@@ -389,7 +391,7 @@ struct LibraryView: View {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
                         ForEach(model.visibleAssets) { asset in
-                            AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision)
+                            AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query)
                                 .contentShape(Rectangle())
                                 .contextMenu {
                                     Button { model.preview(asset) } label: { Label("Quick Look", systemImage: "eye") }
@@ -556,6 +558,44 @@ struct LibraryView: View {
         }.buttonStyle(.plain).help(label)
     }
 
+    private enum Density: CaseIterable {
+        case compact, regular, large
+        var size: Double { switch self { case .compact: 130; case .regular: 190; case .large: 260 } }
+        var symbol: String { switch self { case .compact: "circle.grid.3x3"; case .regular: "square.grid.3x3"; case .large: "square.grid.2x2" } }
+        var label: String { switch self { case .compact: "Compact grid"; case .regular: "Regular grid"; case .large: "Large grid" } }
+    }
+
+    private var currentDensity: Density {
+        Density.allCases.min(by: { abs($0.size - model.thumbnailSize) < abs($1.size - model.thumbnailSize) }) ?? .regular
+    }
+
+    /// Three grid densities sharing one tracking pill, like the filter tabs.
+    /// Switching animates the card sizes too, so the grid reflows visibly.
+    private var densityControl: some View {
+        HStack(spacing: 2) {
+            ForEach(Density.allCases, id: \.self) { density in
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.25)) {
+                        model.thumbnailSize = density.size
+                    }
+                } label: {
+                    Image(systemName: density.symbol).font(.system(size: 10))
+                        .foregroundStyle(currentDensity == density ? palette.ink : palette.secondary)
+                        .frame(width: 26, height: 22)
+                        .background {
+                            if currentDensity == density {
+                                Capsule().fill(palette.selected.opacity(0.7))
+                                    .matchedGeometryEffect(id: "densityPill", in: densityPill)
+                            }
+                        }
+                }
+                .buttonStyle(PressScale())
+                .help(density.label)
+                .accessibilityLabel(density.label)
+            }
+        }
+    }
+
     private func filterButton(_ text: String, kind: AssetKind?) -> some View {
         Button { model.kind = kind } label: {
             Text(text).font(.system(size: 11, weight: model.kind == kind ? .medium : .regular))
@@ -623,6 +663,7 @@ struct AssetCard: View {
     let repository: LibraryRepository
     let selected: Bool
     let thumbnailRevision: Int
+    var query = ""
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -645,7 +686,7 @@ struct AssetCard: View {
                 }
             }
             HStack(spacing: 6) {
-                Text(asset.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                Text(highlightedName(asset.name)).font(.system(size: 11, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 0)
                 Text(asset.fileExtension).font(.system(size: 8, design: .monospaced)).foregroundStyle(palette.secondary)
             }
@@ -662,6 +703,23 @@ struct AssetCard: View {
         .animation(reduceMotion ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
         .animation(reduceMotion ? nil : (isHovered ? .easeOut(duration: 0.16) : .easeOut(duration: 0.1)), value: isHovered)
         .onHover { isHovered = $0 }
+    }
+
+    /// Search matches highlighted in the accent color, per word, so the grid
+    /// shows why an asset surfaced.
+    private func highlightedName(_ name: String) -> AttributedString {
+        var text = AttributedString(name)
+        let words = query.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return text }
+        for word in words {
+            var searchRange = text.startIndex..<text.endIndex
+            while let range = text[searchRange].range(of: String(word), options: [.caseInsensitive, .diacriticInsensitive]) {
+                text[range].foregroundColor = palette.accent
+                text[range].font = .system(size: 11, weight: .semibold)
+                searchRange = range.upperBound..<text.endIndex
+            }
+        }
+        return text
     }
 }
 

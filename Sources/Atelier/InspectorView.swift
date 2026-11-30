@@ -71,7 +71,7 @@ struct AssetInspector: View {
     @Bindable var model: LibraryModel
     let asset: Asset
     @State private var name: String
-    @State private var tags: String
+    @State private var tags: [String]
     @State private var notes: String
     @State private var descriptionText: String
     @State private var suggestedName: String?
@@ -79,7 +79,7 @@ struct AssetInspector: View {
     @State private var isSuggestingName = false
     @State private var nameSuggestionTask: Task<Void, Never>?
     @FocusState private var focusedField: Field?
-    enum Field { case name, tags, notes, caption }
+    enum Field { case name, notes, caption }
 
     private var palette: Palette { Palette(settings: model.appearance, systemDark: model.systemIsDark) }
 
@@ -87,7 +87,7 @@ struct AssetInspector: View {
         self.model = model
         self.asset = asset
         _name = State(initialValue: asset.name)
-        _tags = State(initialValue: asset.tags.joined(separator: ", "))
+        _tags = State(initialValue: asset.tags)
         _notes = State(initialValue: asset.notes)
         _descriptionText = State(initialValue: asset.descriptionText ?? "")
     }
@@ -198,26 +198,11 @@ struct AssetInspector: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 10) {
                     EyebrowLabel("TAGS")
-                    if !asset.tags.isEmpty {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 6)], alignment: .leading, spacing: 6) {
-                            ForEach(asset.tags.sorted(), id: \.self) { tag in
-                                Button { model.navigate(.tag(tag)) } label: {
-                                    Text(tag).lineLimit(1).truncationMode(.middle).font(.system(size: 10))
-                                        .padding(.horizontal, 8).padding(.vertical, 3)
-                                        .background(tagChipBackground(tag), in: Capsule())
-                                }
-                                .buttonStyle(PressScale()).foregroundStyle(palette.ink)
-                                .help("Show assets tagged “\(tag)”")
-                                .accessibilityLabel("Filter by tag \(tag)")
-                            }
-                        }
-                    }
-                    TextField("Add tags, separated by commas", text: $tags, axis: .vertical)
-                        .font(.system(size: 11)).lineLimit(2...5).textFieldStyle(.plain)
-                        .focused($focusedField, equals: .tags).onSubmit { commit(.tags) }
-                        .padding(10).background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line))
-                    Text("Separate tags with commas. Press Return to save.").font(.system(size: 9)).foregroundStyle(palette.secondary)
+                    TagTokenField(tags: Binding(
+                        get: { tags },
+                        set: { tags = $0; commitTagTokens() }
+                    ), onFilter: { tag in model.navigate(.tag(tag)) })
+                    Text("Type a tag and press Return. Click a tag to filter by it.").font(.system(size: 9)).foregroundStyle(palette.secondary)
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -282,18 +267,12 @@ struct AssetInspector: View {
         }
         .onChange(of: notes) { _, _ in commit(.notes) }
         .onChange(of: name) { _, _ in commit(.name) }
-        .onChange(of: tags) { _, _ in commit(.tags) }
         .onChange(of: descriptionText) { _, _ in commit(.caption) }
-        .onChange(of: asset.tags) { _, value in if focusedField != .tags { tags = value.joined(separator: ", ") } }
+        .onChange(of: asset.tags) { _, value in tags = value }
         .onChange(of: asset.descriptionText) { _, value in if focusedField != .caption { descriptionText = value ?? "" } }
         .onChange(of: asset.name) { _, value in if focusedField != .name { name = value } }
         .onChange(of: asset.notes) { _, value in if focusedField != .notes { notes = value } }
         .onDisappear { nameSuggestionTask?.cancel() }
-    }
-
-    private func tagChipBackground(_ tag: String) -> Color {
-        if case .tag(let active) = model.scope, active == tag { return palette.accent.opacity(0.28) }
-        return palette.selected.opacity(0.6)
     }
 
     private func property(_ label: String, value: String) -> some View {
@@ -304,6 +283,13 @@ struct AssetInspector: View {
         }.font(.system(size: 10))
     }
 
+    private func commitTagTokens() {
+        let cleaned = Array(Set(tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+        guard var current = model.assets.first(where: { $0.id == asset.id }), current.tags != cleaned else { return }
+        current.tags = cleaned
+        model.update(current)
+    }
+
     private func commit(_ field: Field) {
         guard var current = model.assets.first(where: { $0.id == asset.id }) else { return }
         switch field {
@@ -311,10 +297,6 @@ struct AssetInspector: View {
             let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty, current.name != value else { return }
             current.name = value
-        case .tags:
-            let value = Array(Set(tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
-            guard current.tags.sorted() != value else { return }
-            current.tags = value
         case .notes:
             guard current.notes != notes else { return }
             current.notes = notes
