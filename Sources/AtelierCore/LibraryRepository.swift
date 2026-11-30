@@ -79,6 +79,21 @@ public actor LibraryRepository {
         try database.execute("DELETE FROM folders WHERE id = ?", values: [id.uuidString])
     }
 
+    /// Permanently deletes assets: the database row, the managed original,
+    /// and the thumbnail. Unrecoverable — callers confirm with the user and
+    /// should only pass assets that are in the Trash. Deleting the row also
+    /// frees its digest, so the same file can be imported again later.
+    public func purgeAssets(ids: [UUID]) throws {
+        for id in ids {
+            let rows = try database.rows("SELECT payload FROM assets WHERE id = ?", values: [id.uuidString])
+            guard let payload = rows.first?.first else { continue }
+            let asset = try decoder.decode(Asset.self, from: Data(payload.utf8))
+            try database.execute("DELETE FROM assets WHERE id = ?", values: [id.uuidString])
+            try? FileManager.default.removeItem(at: fileURL(for: asset))
+            try? FileManager.default.removeItem(at: thumbnailURL(for: asset))
+        }
+    }
+
     public func importFile(_ source: URL, folderID: UUID? = nil) throws -> ImportOutcome {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }

@@ -184,3 +184,45 @@ struct Fixture {
     #expect(try await fixture.repository.assets().isEmpty)
     #expect(try await fixture.repository.folders().isEmpty)
 }
+
+@Test func purgeRemovesRowOriginalThumbnailAndFreesDigest() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let source = try fixture.image()
+    guard case .imported(let asset) = try await fixture.repository.importFile(source) else {
+        Issue.record("Import failed"); return
+    }
+    let original = fixture.repository.fileURL(for: asset)
+    let thumbnail = fixture.repository.thumbnailURL(for: asset)
+    try Data("placeholder".utf8).write(to: thumbnail)
+    #expect(FileManager.default.fileExists(atPath: original.path))
+    #expect(FileManager.default.fileExists(atPath: thumbnail.path))
+
+    var trashed = asset
+    trashed.isTrashed = true
+    try await fixture.repository.update(trashed)
+    try await fixture.repository.purgeAssets(ids: [asset.id])
+
+    #expect(try await fixture.repository.assets().isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: original.path))
+    #expect(!FileManager.default.fileExists(atPath: thumbnail.path))
+    // The digest is freed, so the same file can be imported again.
+    guard case .imported(let reimported) = try await fixture.repository.importFile(source) else {
+        Issue.record("Re-import after purge was unexpectedly a duplicate"); return
+    }
+    #expect(reimported.id != asset.id)
+    #expect(try await fixture.repository.assets().count == 1)
+}
+
+@Test func purgeToleratesUnknownIdsAndPartialFileState() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let source = try fixture.file("Purge.txt")
+    guard case .imported(let asset) = try await fixture.repository.importFile(source) else {
+        Issue.record("Import failed"); return
+    }
+    // Original already missing (crash recovery scenario) and a bogus id mixed in.
+    try FileManager.default.removeItem(at: fixture.repository.fileURL(for: asset))
+    try await fixture.repository.purgeAssets(ids: [UUID(), asset.id])
+    #expect(try await fixture.repository.assets().isEmpty)
+}
