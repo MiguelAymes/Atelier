@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import AtelierCore
 import Observation
@@ -267,7 +268,9 @@ final class LibraryModel {
             do {
                 switch try await repository.importFile(url, folderID: folderID) {
                 case .imported(let asset):
-                    assets.insert(asset, at: 0)
+                    withAnimation(.spring(duration: 0.35, bounce: 0.12)) {
+                        assets.insert(asset, at: 0)
+                    }
                     if automationSettings.automaticOnImport && !automationSuspended { organize(ids: [asset.id]) }
                     added += 1
                     if firstID == nil { firstID = asset.id }

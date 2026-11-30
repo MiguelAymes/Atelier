@@ -126,6 +126,8 @@ struct ZoomMatch: ViewModifier {
     }
 }
 
+enum PreviewStyle { case card, bare }
+
 struct EyebrowLabel: View {
     let text: String
     @Environment(\.palette) private var palette
@@ -161,6 +163,7 @@ struct LibraryView: View {
     @State private var marqueeStart: CGPoint?
     @State private var marqueeCurrent: CGPoint = .zero
     @State private var marqueeAdditive = false
+    @State private var cardFrames: [UUID: CGRect] = [:]
 
     /// Reading `model.appearance` here makes the whole window re-render the
     /// moment the theme changes, and feeds the palette to every child view.
@@ -586,17 +589,31 @@ struct LibraryView: View {
         }
     }
 
+    /// Selection from the cached card frames, so no per-card work happens on
+    /// marquee ticks — one dictionary pass per drag update.
+    private var marqueeSelection: Set<UUID> {
+        guard let rect = normalizedMarquee else { return [] }
+        let base = marqueeAdditive ? model.selectedIDs : []
+        let hits = cardFrames.filter { $0.value.intersects(rect) }.map(\.key)
+        return base.union(hits)
+    }
+
     private var marqueeGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
                 if marqueeStart == nil {
                     marqueeStart = value.startLocation
                     marqueeAdditive = NSEvent.modifierFlags.contains(.command)
-                    model.selectedIDs = marqueeAdditive ? model.selectedIDs : []
+                    if !marqueeAdditive { model.selectedIDs = [] }
                 }
+                // Single invalidation per tick: rect + selection together.
                 marqueeCurrent = value.location
+                model.selectedIDs = marqueeSelection
             }
-            .onEnded { _ in marqueeStart = nil }
+            .onEnded { _ in
+                marqueeStart = nil
+                model.selectedIDs = marqueeSelection
+            }
     }
 
     private var grid: some View {
@@ -628,11 +645,8 @@ struct LibraryView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
                         ForEach(model.visibleAssets) { asset in
                             AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query,
-                                marquee: normalizedMarquee,
-                                onMarquee: { id, inside in
-                                    if inside { model.selectedIDs.insert(id) }
-                                    else if !marqueeAdditive { model.selectedIDs.remove(id) }
-                                },
+                                marqueeActive: marqueeStart != nil,
+                                onCardFrame: { frame in cardFrames[asset.id] = frame },
                                 zoomNamespace: previewZoom,
                                 zoomed: model.previewImageAsset?.id == asset.id || model.previewVideoAsset?.id == asset.id || model.previewAnimatedAsset?.id == asset.id)
                                 .contentShape(Rectangle())
@@ -668,20 +682,32 @@ struct LibraryView: View {
                                 .accessibilityAction { model.select(asset); gridFocused = true }
                                 .accessibilityAction(named: "Preview") { model.preview(asset) }
                         }
-                    }.padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 28)
+                    }
+                    // Marquee starts only where no card covers: the clear
+                    // background's gesture loses hit-testing to the cards,
+                    // so card-originated drags go to onDrag instead.
+                    .background(Color.clear.contentShape(Rectangle()).gesture(marqueeGesture))
+                    .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 28)
                     .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.1), value: model.visibleAssets.count)
                 }
                 .focusable().focused($gridFocused).focusEffectDisabled()
                 .onCommand(#selector(NSResponder.selectAll(_:))) { model.selectAllVisibleAssets() }
-                .onKeyPress(.space) { model.preview(); return .handled }
-                .onKeyPress(.return) { model.preview(); return .handled }
-                .onKeyPress(.escape) { model.selectedIDs = []; return .handled }
+                .onKeyPress(.space) { closePreviewOrPreview(); return .handled }
+                .onKeyPress(.return) { closePreviewOrPreview(); return .handled }
+                .onKeyPress(.escape) {
+                    if anyPreviewOpen || model.toast != nil {
+                        closeAllPreviews()
+                        model.toast = nil
+                    } else {
+                        model.selectedIDs = []
+                    }
+                    return .handled
+                }
                 .onKeyPress(.rightArrow) { moveSelection(1); return .handled }
                 .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
                 .overlay(alignment: .trailing) { indexScrubber(proxy) }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
                 .coordinateSpace(name: "gridArea")
-            .gesture(marqueeGesture)
         }
         .id(model.scope)
         .transition(.opacity)
@@ -823,7 +849,7 @@ struct LibraryView: View {
         } else if model.presentCommandPalette {
             commandPaletteOverlay
         } else if let asset = model.previewImageAsset {
-            floatingPreview(asset.id) {
+            floatingPreview(asset.id, style: .bare) {
                 ImageViewerView(url: model.repository.fileURL(for: asset), title: asset.name,
                     onClose: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewImageAsset = nil } })
                     .id(asset.id)
@@ -857,19 +883,47 @@ struct LibraryView: View {
     /// Previews float over the still-visible library instead of a modal
     /// sheet: clicking anywhere outside closes them, and the content still
     /// drags down to dismiss.
-    private func floatingPreview(_ zoomID: UUID, @ViewBuilder _ content: () -> some View, dismiss: @escaping () -> Void) -> some View {
+    private var anyPreviewOpen: Bool {
+        model.previewImageAsset != nil || model.previewVideoAsset != nil || model.previewAnimatedAsset != nil
+    }
+
+    private func closeAllPreviews() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+            model.previewImageAsset = nil
+            model.previewVideoAsset = nil
+            model.previewAnimatedAsset = nil
+        }
+    }
+
+    /// Space: close an open preview, otherwise open one for the selection.
+    private func closePreviewOrPreview() {
+        if anyPreviewOpen { closeAllPreviews() } else { model.preview() }
+    }
+
+    private func floatingPreview(_ zoomID: UUID, style: PreviewStyle = .card, @ViewBuilder _ content: () -> some View, dismiss: @escaping () -> Void) -> some View {
         ZStack {
-            Rectangle().fill(.black.opacity(0.45)).ignoresSafeArea()
+            Rectangle().fill(.black.opacity(style == .bare ? 0.55 : 0.45)).ignoresSafeArea()
                 .onTapGesture(perform: dismiss)
                 .accessibilityLabel("Close preview")
-            content()
-                .background(palette.elevated)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .matchedGeometryEffect(id: zoomID, in: previewZoom)
-                .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
-                .transition(.asymmetric(
-                    insertion: .scale(scale: 0.96).combined(with: .opacity),
-                    removal: .opacity))
+            if style == .bare {
+                // Bare (image viewer): letterboxed space shows the dimmed
+                // library instead of an opaque panel.
+                content()
+                    .matchedGeometryEffect(id: zoomID, in: previewZoom)
+                    .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.96).combined(with: .opacity),
+                        removal: .opacity))
+            } else {
+                content()
+                    .background(palette.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .matchedGeometryEffect(id: zoomID, in: previewZoom)
+                    .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.96).combined(with: .opacity),
+                        removal: .opacity))
+            }
         }
         .onKeyPress(.leftArrow) { model.previewNeighbor(-1); return .handled }
         .onKeyPress(.rightArrow) { model.previewNeighbor(1); return .handled }
@@ -983,19 +1037,13 @@ struct AssetCard: View {
     let selected: Bool
     let thumbnailRevision: Int
     var query = ""
-    var marquee: CGRect? = nil
-    var onMarquee: ((UUID, Bool) -> Void)? = nil
+    var marqueeActive = false
+    var onCardFrame: ((CGRect) -> Void)? = nil
     var zoomNamespace: Namespace.ID? = nil
     var zoomed = false
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
-    @State private var cardFrame: CGRect = .zero
-
-    private var insideMarquee: Bool {
-        guard let marquee else { return false }
-        return marquee.intersects(cardFrame)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -1009,12 +1057,11 @@ struct AssetCard: View {
                     Image(systemName: asset.kind.symbol).font(.system(size: 11))
                         .padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5)).padding(8)
                 }
-                if asset.isFavorite {
-                    Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(palette.accent)
-                        .symbolEffect(.bounce, value: asset.isFavorite)
-                        .padding(6).background(palette.canvas, in: Circle()).padding(8)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                }
+                Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(palette.accent)
+                    .symbolEffect(.bounce, value: asset.isFavorite)
+                    .opacity(asset.isFavorite ? 1 : 0)
+                    .padding(6).background(palette.canvas, in: Circle()).padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
             HStack(spacing: 6) {
                 Text(highlightedName(asset.name)).font(.system(size: 11, weight: .medium)).lineLimit(1)
@@ -1032,16 +1079,14 @@ struct AssetCard: View {
         .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
         .background(selected ? palette.selected.opacity(0.5) : isHovered ? palette.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? palette.accent.opacity(0.75) : palette.line, lineWidth: selected ? 1.5 : 1))
-        .animation(reduceMotion ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
+        .animation(reduceMotion || marqueeActive ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
         .animation(reduceMotion ? nil : (isHovered ? .easeOut(duration: 0.16) : .easeOut(duration: 0.1)), value: isHovered)
         .onHover { isHovered = $0 }
+        // Frame reported to the marquee cache; fires on layout changes only.
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named("gridArea"))
         } action: { frame in
-            cardFrame = frame
-        }
-        .onChange(of: insideMarquee) { _, inside in
-            onMarquee?(asset.id, inside)
+            onCardFrame?(frame)
         }
     }
 
