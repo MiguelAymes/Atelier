@@ -571,6 +571,14 @@ struct LibraryView: View {
                     }
                 }
         }.buttonStyle(PressScale())
+        // macOS buttons act on mouse-up; switch the filter on press-down so
+        // the pill responds to the click itself. The button action repeats
+        // the (identical) assignment on release — a no-op — and remains the
+        // keyboard and VoiceOver path.
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+            guard model.kind != kind else { return }
+            model.kind = kind
+        })
     }
 
     @ViewBuilder private func assetMenu(_ asset: Asset) -> some View {
