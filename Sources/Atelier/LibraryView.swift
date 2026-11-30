@@ -606,16 +606,27 @@ struct LibraryView: View {
         return GridGeometry.selection(in: rect, frames: cardFrames)
     }
 
-    /// The live selection: everything under the band, unioned with everything
-    /// the band has ever covered this drag (so auto-scrolling past cards
-    /// keeps them selected). ⌘-additive drags also keep the pre-existing
-    /// selection. During the drag only the overlay hears about it — the model
-    /// is published exactly once, on release.
+    /// The live selection: cards under the band, plus cards that scrolled
+    /// out of the viewport while the band was over them (auto-scroll
+    /// survivors). Shrinking the band over visible cards drops them — the
+    /// band's coverage is the selection whenever the content isn't actively
+    /// scrolling. ⌘-additive drags also keep the pre-existing selection.
+    /// During the drag only the overlay hears about it — the model is
+    /// published exactly once, on release.
     private func applyMarqueeSelection(final: Bool) {
-        let tick = marqueeTick
-        let changed = !tick.isSubset(of: marquee.accumulated)
-        marquee.accumulated.formUnion(tick)
-        if changed || final {
+        let scrolled = marquee.scrollOffset != marquee.lastOffset
+        marquee.lastOffset = marquee.scrollOffset
+        if !scrolled, marquee.viewportHeight > 0, let rect = marquee.normalizedRect {
+            marquee.accumulated = marquee.accumulated.filter { id in
+                guard let frame = cardFrames[id] else { return false }
+                return rect.intersects(frame)
+                    || frame.maxY <= 0            // scrolled off above
+                    || frame.minY >= marquee.viewportHeight  // scrolled off below
+            }
+        }
+        let before = marquee.accumulated
+        marquee.accumulated.formUnion(marqueeTick)
+        if marquee.accumulated != before || final {
             marquee.highlightedFrames = marquee.accumulated.compactMap { cardFrames[$0] }
         }
         guard final else { return }
@@ -1144,6 +1155,7 @@ final class MarqueeGestureState: ObservableObject {
     var pointerViewportY: CGFloat = 0
     var viewportHeight: CGFloat = 0
     var scrollOffset: CGFloat = 0
+    var lastOffset: CGFloat = 0
     var accumulated: Set<UUID> = []
 
     var normalizedRect: CGRect? {
