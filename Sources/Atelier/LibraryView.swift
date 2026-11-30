@@ -609,18 +609,19 @@ struct LibraryView: View {
     /// The live selection: everything under the band, unioned with everything
     /// the band has ever covered this drag (so auto-scrolling past cards
     /// keeps them selected). ⌘-additive drags also keep the pre-existing
-    /// selection.
+    /// selection. During the drag only the overlay hears about it — the model
+    /// is published exactly once, on release.
     private func applyMarqueeSelection(final: Bool) {
-        marquee.accumulated.formUnion(marqueeTick)
+        let tick = marqueeTick
+        let changed = !tick.isSubset(of: marquee.accumulated)
+        marquee.accumulated.formUnion(tick)
+        if changed || final {
+            marquee.highlightedFrames = marquee.accumulated.compactMap { cardFrames[$0] }
+        }
+        guard final else { return }
         var selection = marquee.accumulated
         if marquee.additive { selection.formUnion(model.selectedIDs) }
-        if final || selection != model.selectedIDs {
-            let now = CFAbsoluteTimeGetCurrent()
-            if final || now - marquee.lastPublish >= 0.033 {
-                marquee.lastPublish = now
-                model.selectedIDs = selection
-            }
-        }
+        if selection != model.selectedIDs { model.selectedIDs = selection }
     }
 
     private var marqueeGesture: some Gesture {
@@ -651,6 +652,7 @@ struct LibraryView: View {
                 marquee.current = .zero
                 marquee.additive = false
                 marquee.accumulated = []
+                marquee.highlightedFrames = []
             }
     }
 
@@ -1134,8 +1136,11 @@ final class MarqueeGestureState: ObservableObject {
     // conversion — that conversion silently desynced and broke selection.
     @Published var start: CGPoint?
     @Published var current: CGPoint = .zero
+    // Live-highlight outlines for the accumulated selection, drawn by the
+    // overlay so the drag never republishes the model (that re-rendered the
+    // window on every crossing and made the band hitch).
+    @Published var highlightedFrames: [CGRect] = []
     var additive = false
-    var lastPublish: TimeInterval = 0
     var pointerViewportY: CGFloat = 0
     var viewportHeight: CGFloat = 0
     var scrollOffset: CGFloat = 0
@@ -1148,21 +1153,32 @@ final class MarqueeGestureState: ObservableObject {
     }
 }
 
-/// The only view that observes the live rect; everything else hears about a
-/// marquee through `model.selectedIDs` and only when that set really changed.
+/// The only view that observes the live marquee: the rubber band plus the
+/// outline of every card the drag has covered. Drawing the outlines here —
+/// instead of highlighting cards through the model — keeps the whole drag at
+/// overlay cost; the real card borders take over on mouse-up.
 private struct MarqueeOverlayRect: View {
     @ObservedObject var marquee: MarqueeGestureState
     let accent: Color
 
     var body: some View {
-        if let rect = marquee.normalizedRect {
-            Rectangle()
-                .fill(accent.opacity(0.10))
-                .overlay(Rectangle().stroke(accent.opacity(0.45), lineWidth: 1))
-                .frame(width: rect.width, height: rect.height)
-                .position(x: rect.midX, y: rect.midY)
-                .allowsHitTesting(false)
+        ZStack {
+            ForEach(marquee.highlightedFrames.indices, id: \.self) { index in
+                let frame = marquee.highlightedFrames[index]
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(accent.opacity(0.75), lineWidth: 1.5)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+            }
+            if let rect = marquee.normalizedRect {
+                Rectangle()
+                    .fill(accent.opacity(0.10))
+                    .overlay(Rectangle().stroke(accent.opacity(0.45), lineWidth: 1))
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+            }
         }
+        .allowsHitTesting(false)
     }
 }
 
