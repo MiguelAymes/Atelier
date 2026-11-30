@@ -36,6 +36,7 @@ final class LibraryModel {
     var previewURL: URL?
     var previewVideoAsset: Asset?
     var previewAnimatedAsset: Asset?
+    var previewImageAsset: Asset?
     var presentNewFolder = false
     var presentAutomationSettings = false
     var presentCommandPalette = false
@@ -455,7 +456,20 @@ final class LibraryModel {
             }
         } else if asset.kind == .image && ["GIF", "WEBP"].contains(asset.fileExtension) {
             previewAnimatedAsset = asset
+        } else if asset.kind == .image {
+            previewImageAsset = asset
         } else { previewURL = repository.fileURL(for: asset) }
+    }
+
+    /// Steps the open preview to a neighboring visible asset.
+    func previewNeighbor(_ delta: Int) {
+        let list = visibleAssets
+        let currentID = previewImageAsset?.id ?? previewVideoAsset?.id ?? previewAnimatedAsset?.id
+        guard let currentID, let index = list.firstIndex(where: { $0.id == currentID }) else { return }
+        let next = list[min(max(index + delta, list.startIndex), list.index(before: list.endIndex))]
+        guard next.id != currentID else { return }
+        previewImageAsset = nil; previewVideoAsset = nil; previewAnimatedAsset = nil
+        preview(next)
     }
 
     func export(_ asset: Asset) {

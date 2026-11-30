@@ -110,6 +110,22 @@ extension EnvironmentValues {
     }
 }
 
+/// Applies matchedGeometryEffect only when a namespace is provided, so
+/// preview-less layouts compile without the zoom wiring.
+struct ZoomMatch: ViewModifier {
+    let namespace: Namespace.ID?
+    let id: UUID
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if let namespace {
+            content.matchedGeometryEffect(id: id, in: namespace, isSource: !active)
+        } else {
+            content
+        }
+    }
+}
+
 struct EyebrowLabel: View {
     let text: String
     @Environment(\.palette) private var palette
@@ -140,6 +156,8 @@ struct LibraryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var filterPill
     @Namespace private var densityPill
+    @Namespace private var previewZoom
+    @State private var hoveredScope: LibraryScope?
     @State private var marqueeStart: CGPoint?
     @State private var marqueeCurrent: CGPoint = .zero
     @State private var marqueeAdditive = false
@@ -585,8 +603,27 @@ struct LibraryView: View {
         ZStack {
             if model.isLoading { ProgressView("Opening library…") }
             else if model.visibleAssets.isEmpty { emptyState }
-            else {
-                ScrollViewReader { proxy in
+            else { gridScroll }
+            if isDropTarget {
+                dropVeil
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: model.scope)
+    }
+
+    private var dropVeil: some View {
+        RoundedRectangle(cornerRadius: 10).fill(palette.selected.opacity(0.96))
+            .overlay {
+                VStack(spacing: 14) {
+                    Image(systemName: "square.and.arrow.down").font(.system(size: 36, weight: .light))
+                    Text("Drop to collect").font(.system(size: 27, design: .serif))
+                    Text("Your originals stay right where they are.").font(.system(size: 12))
+                }.foregroundStyle(palette.accent)
+            }.padding(18).allowsHitTesting(false)
+    }
+
+    private var gridScroll: some View {
+        ScrollViewReader { proxy in
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
                         ForEach(model.visibleAssets) { asset in
@@ -595,7 +632,9 @@ struct LibraryView: View {
                                 onMarquee: { id, inside in
                                     if inside { model.selectedIDs.insert(id) }
                                     else if !marqueeAdditive { model.selectedIDs.remove(id) }
-                                })
+                                },
+                                zoomNamespace: previewZoom,
+                                zoomed: model.previewImageAsset?.id == asset.id || model.previewVideoAsset?.id == asset.id || model.previewAnimatedAsset?.id == asset.id)
                                 .contentShape(Rectangle())
                                 .contextMenu {
                                     Button { model.preview(asset) } label: { Label("Quick Look", systemImage: "eye") }
@@ -614,7 +653,10 @@ struct LibraryView: View {
                                     } label: { Label("Move to Trash", systemImage: "trash") }
                                         .disabled(asset.isTrashed)
                                 }
-                                .onTapGesture(count: 2) { model.selectedIDs = [asset.id]; model.preview(asset) }
+                                .onTapGesture(count: 2) {
+                                    model.selectedIDs = [asset.id]
+                                    withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.preview(asset) }
+                                }
                                 .onTapGesture { model.select(asset); gridFocused = true }
                                 .onDrag {
                                     AssetDragging.provider(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id])
@@ -627,6 +669,7 @@ struct LibraryView: View {
                                 .accessibilityAction(named: "Preview") { model.preview(asset) }
                         }
                     }.padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 28)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.1), value: model.visibleAssets.count)
                 }
                 .focusable().focused($gridFocused).focusEffectDisabled()
                 .onCommand(#selector(NSResponder.selectAll(_:))) { model.selectAllVisibleAssets() }
@@ -638,20 +681,10 @@ struct LibraryView: View {
                 .overlay(alignment: .trailing) { indexScrubber(proxy) }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
                 .coordinateSpace(name: "gridArea")
-                .gesture(marqueeGesture)
-                }
-            }
-            if isDropTarget {
-                RoundedRectangle(cornerRadius: 10).fill(palette.selected.opacity(0.96))
-                    .overlay {
-                        VStack(spacing: 14) {
-                            Image(systemName: "square.and.arrow.down").font(.system(size: 36, weight: .light))
-                            Text("Drop to collect").font(.system(size: 27, design: .serif))
-                            Text("Your originals stay right where they are.").font(.system(size: 12))
-                        }.foregroundStyle(palette.accent)
-                    }.padding(18).allowsHitTesting(false)
-            }
+            .gesture(marqueeGesture)
         }
+        .id(model.scope)
+        .transition(.opacity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .dropDestination(for: URL.self) { urls, _ in
             guard !model.isImporting, !urls.isEmpty else { return false }
@@ -755,6 +788,12 @@ struct LibraryView: View {
         }
     }
 
+    private func rowBackground(_ scope: LibraryScope) -> Color {
+        if model.scope == scope { return palette.selected }
+        if hoveredScope == scope { return palette.selected.opacity(0.35) }
+        return .clear
+    }
+
     private func navigationRow(_ label: String, symbol: String, scope: LibraryScope) -> some View {
         Button { model.navigate(scope) } label: {
             HStack(spacing: 11) {
@@ -764,8 +803,11 @@ struct LibraryView: View {
                 Text(model.count(for: scope).formatted()).font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(palette.secondary)
             }.padding(.horizontal, 13).padding(.vertical, 10)
-                .background(model.scope == scope ? palette.selected : .clear, in: RoundedRectangle(cornerRadius: 5))
+                .background(rowBackground(scope), in: RoundedRectangle(cornerRadius: 5))
                 .contentShape(Rectangle())
+                .onHover { hovering in
+                    if hovering { hoveredScope = scope } else if hoveredScope == scope { hoveredScope = nil }
+                }
         }.buttonStyle(.plain).help(label)
     }
 
@@ -780,16 +822,24 @@ struct LibraryView: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.presentTour)
         } else if model.presentCommandPalette {
             commandPaletteOverlay
+        } else if let asset = model.previewImageAsset {
+            floatingPreview(asset.id) {
+                ImageViewerView(url: model.repository.fileURL(for: asset), title: asset.name,
+                    onClose: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewImageAsset = nil } })
+                    .id(asset.id)
+            } dismiss: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewImageAsset = nil } }
         } else if let asset = model.previewVideoAsset {
-            floatingPreview {
+            floatingPreview(asset.id) {
                 VideoPreviewView(url: model.repository.fileURL(for: asset), title: asset.name,
-                    onClose: { model.previewVideoAsset = nil })
-            } dismiss: { model.previewVideoAsset = nil }
+                    onClose: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewVideoAsset = nil } })
+                    .id(asset.id)
+            } dismiss: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewVideoAsset = nil } }
         } else if let asset = model.previewAnimatedAsset {
-            floatingPreview {
+            floatingPreview(asset.id) {
                 AnimatedImagePreviewView(url: model.repository.fileURL(for: asset), title: asset.name,
-                    onClose: { model.previewAnimatedAsset = nil })
-            } dismiss: { model.previewAnimatedAsset = nil }
+                    onClose: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewAnimatedAsset = nil } })
+                    .id(asset.id)
+            } dismiss: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewAnimatedAsset = nil } }
         }
     }
 
@@ -807,7 +857,7 @@ struct LibraryView: View {
     /// Previews float over the still-visible library instead of a modal
     /// sheet: clicking anywhere outside closes them, and the content still
     /// drags down to dismiss.
-    private func floatingPreview(@ViewBuilder _ content: () -> some View, dismiss: @escaping () -> Void) -> some View {
+    private func floatingPreview(_ zoomID: UUID, @ViewBuilder _ content: () -> some View, dismiss: @escaping () -> Void) -> some View {
         ZStack {
             Rectangle().fill(.black.opacity(0.45)).ignoresSafeArea()
                 .onTapGesture(perform: dismiss)
@@ -815,11 +865,14 @@ struct LibraryView: View {
             content()
                 .background(palette.elevated)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                .matchedGeometryEffect(id: zoomID, in: previewZoom)
                 .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
                 .transition(.asymmetric(
                     insertion: .scale(scale: 0.96).combined(with: .opacity),
                     removal: .opacity))
         }
+        .onKeyPress(.leftArrow) { model.previewNeighbor(-1); return .handled }
+        .onKeyPress(.rightArrow) { model.previewNeighbor(1); return .handled }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.previewVideoAsset?.id)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.previewAnimatedAsset?.id)
     }
@@ -932,6 +985,8 @@ struct AssetCard: View {
     var query = ""
     var marquee: CGRect? = nil
     var onMarquee: ((UUID, Bool) -> Void)? = nil
+    var zoomNamespace: Namespace.ID? = nil
+    var zoomed = false
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
@@ -949,6 +1004,7 @@ struct AssetCard: View {
                     .frame(maxWidth: .infinity).frame(height: 170)
                     .background(palette.sidebar)
                     .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .modifier(ZoomMatch(namespace: zoomNamespace, id: asset.id, active: zoomed))
                 if asset.kind != .image {
                     Image(systemName: asset.kind.symbol).font(.system(size: 11))
                         .padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5)).padding(8)
@@ -973,6 +1029,7 @@ struct AssetCard: View {
             }.font(.system(size: 9)).foregroundStyle(palette.secondary).lineLimit(1)
         }
         .padding(7)
+        .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
         .background(selected ? palette.selected.opacity(0.5) : isHovered ? palette.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? palette.accent.opacity(0.75) : palette.line, lineWidth: selected ? 1.5 : 1))
         .animation(reduceMotion ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
