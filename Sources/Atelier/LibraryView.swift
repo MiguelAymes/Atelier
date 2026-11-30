@@ -171,6 +171,9 @@ struct LibraryView: View {
     @State private var folderName = ""
     @State private var renamingFolder: AssetFolder?
     @State private var deletingFolder: AssetFolder?
+    /// Which permanent-deletion the confirmation alert applies to.
+    private enum PurgeRequest { case emptyTrash, selection }
+    @State private var purgeRequest: PurgeRequest?
     @FocusState private var searchFocused: Bool
     @FocusState private var gridFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -254,6 +257,28 @@ struct LibraryView: View {
                 model.assets.filter { $0.folderIDs.contains(folder.id) }.count
             } ?? 0
             Text("“\(deletingFolder?.name ?? "")” will be removed. \(count > 0 ? "\(count) \(count == 1 ? "asset keeps its files" : "assets keep their files") and simply leaves this folder." : "No assets are inside it.")")
+        }
+        .alert("Permanently delete?", isPresented: Binding(
+            get: { purgeRequest != nil }, set: { if !$0 { purgeRequest = nil } }
+        )) {
+            Button("Delete", role: .destructive) {
+                switch purgeRequest {
+                case .emptyTrash: model.emptyTrash()
+                case .selection: model.deletePermanently(ids: Array(model.selectedIDs))
+                case nil: break
+                }
+                purgeRequest = nil
+            }
+            Button("Cancel", role: .cancel) { purgeRequest = nil }
+        } message: {
+            switch purgeRequest {
+            case .emptyTrash:
+                Text("Everything in the Trash (\(model.count(for: .trash)) assets) will be removed from disk, including the original files. This cannot be undone.")
+            case .selection:
+                Text("\(model.selectedIDs.count) \(model.selectedIDs.count == 1 ? "asset" : "assets") will be removed from disk, including the original files. This cannot be undone.")
+            case nil:
+                Text("")
+            }
         }
         .sheet(isPresented: $model.presentNewFolder) {
             VStack(alignment: .leading, spacing: 20) {
@@ -840,6 +865,14 @@ struct LibraryView: View {
             if model.scope == .trash {
                 Button { model.restoreSelected() } label: { Label("Restore selected", systemImage: "arrow.uturn.backward") }
                     .disabled(model.selectedIDs.isEmpty)
+                Button(role: .destructive) { purgeRequest = .selection } label: {
+                    Label("Delete Permanently", systemImage: "trash.slash")
+                }.disabled(model.selectedIDs.isEmpty)
+                    .help("Remove the selected assets from disk · cannot be undone")
+                Button(role: .destructive) { purgeRequest = .emptyTrash } label: {
+                    Label("Empty Trash", systemImage: "trash.fill")
+                }.disabled(model.count(for: .trash) == 0)
+                    .help("Permanently remove everything in the Trash · cannot be undone")
             } else {
                 Button(role: .destructive) { model.trashSelected() } label: {
                     Label("Move selected to Trash", systemImage: "trash")

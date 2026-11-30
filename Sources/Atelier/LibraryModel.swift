@@ -409,6 +409,31 @@ final class LibraryModel {
         showToast("Restored \(ids.count) \(ids.count == 1 ? "asset" : "assets")")
     }
 
+    /// Permanently deletes assets — database rows, managed originals, and
+    /// thumbnails. Unrecoverable; the UI confirms with the user first and
+    /// should only pass trashed assets.
+    func deletePermanently(ids: [UUID]) {
+        let doomed = Set(ids)
+        guard !doomed.isEmpty else { return }
+        let count = doomed.count
+        Task {
+            do {
+                try await repository.purgeAssets(ids: Array(doomed))
+                assets.removeAll { doomed.contains($0.id) }
+                selectedIDs.subtract(doomed)
+                analysisQueue.removeAll { doomed.contains($0) }
+                status = "Permanently deleted \(count) \(count == 1 ? "asset" : "assets")."
+                showToast("Permanently deleted \(count) \(count == 1 ? "asset" : "assets")")
+            } catch {
+                errorMessage = "Could not delete permanently: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func emptyTrash() {
+        deletePermanently(ids: assets.filter(\.isTrashed).map(\.id))
+    }
+
     /// Shows a toast, replacing any current one; auto-dismisses after five
     /// seconds unless replaced or acted on first.
     func showToast(_ text: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
