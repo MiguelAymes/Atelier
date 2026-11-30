@@ -47,7 +47,7 @@ struct Palette: Equatable {
         else if canvasLuminance <= 0.5 && Self.luminance(textHex) < 0.55 { inkHex = "#ECEEEB" }
         else { inkHex = textHex }
         ink = Color(hex: inkHex)
-        secondary = Color(hex: dark ? "#A6ADA5" : "#6E7069")
+        secondary = Color(hex: dark ? "#B0B7AB" : "#6E7069")
         accent = Color(hex: settings?.accentHex ?? "#4C634D")
         // Selection tint derives from the custom background toward its ink;
         // the built-in themes keep their tuned constants.
@@ -417,11 +417,48 @@ struct LibraryView: View {
         .animation(reduceMotion ? .spring(duration: 0.25, bounce: 0) : .spring(duration: 0.32, bounce: 0.25), value: model.kind)
     }
 
+    /// A–Z rail for name-sorted libraries big enough to want one: jump to the
+    /// first asset of each letter present. Hidden below ~40 assets.
+    private var indexLetters: [(letter: String, id: UUID)] {
+        guard model.sort == .name, model.visibleAssets.count > 40 else { return [] }
+        var seen = Set<String>()
+        var result: [(letter: String, id: UUID)] = []
+        for asset in model.visibleAssets {
+            let letter = String(asset.name.prefix(1)).uppercased()
+            if seen.insert(letter).inserted { result.append((letter, asset.id)) }
+        }
+        return result
+    }
+
+    @ViewBuilder
+    private func indexScrubber(_ proxy: ScrollViewProxy) -> some View {
+        let letters = indexLetters
+        if !letters.isEmpty {
+            VStack(spacing: 1) {
+                ForEach(letters, id: \.letter) { entry in
+                    Button(entry.letter) {
+                        withAnimation { proxy.scrollTo(entry.id, anchor: .top) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 8, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.secondary)
+                    .frame(width: 16, height: 11).contentShape(Rectangle())
+                    .help("Jump to \(entry.letter)")
+                }
+            }
+            .padding(.vertical, 8).padding(.horizontal, 3)
+            .background(palette.elevated.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.line))
+            .padding(.trailing, 8)
+        }
+    }
+
     private var grid: some View {
         ZStack {
             if model.isLoading { ProgressView("Opening library…") }
             else if model.visibleAssets.isEmpty { emptyState }
             else {
+                ScrollViewReader { proxy in
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
                         ForEach(model.visibleAssets) { asset in
@@ -463,6 +500,8 @@ struct LibraryView: View {
                 .onKeyPress(.escape) { model.selectedIDs = []; return .handled }
                 .onKeyPress(.rightArrow) { moveSelection(1); return .handled }
                 .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
+                .overlay(alignment: .trailing) { indexScrubber(proxy) }
+                }
             }
             if isDropTarget {
                 RoundedRectangle(cornerRadius: 10).fill(palette.selected.opacity(0.96))
@@ -594,7 +633,14 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var floatingOverlays: some View {
-        if model.presentCommandPalette {
+        if model.presentTour {
+            TourView(palette: palette) {
+                UserDefaults.standard.set(true, forKey: "Atelier.tourCompleted")
+                model.presentTour = false
+            }
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.presentTour)
+        } else if model.presentCommandPalette {
             commandPaletteOverlay
         } else if let asset = model.previewVideoAsset {
             floatingPreview {

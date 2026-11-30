@@ -32,6 +32,7 @@ struct CommandPalette: View {
             .init(title: "Theme: Light", subtitle: "Appearance", symbol: "sun.max") { model.applyTheme("light") },
             .init(title: "Theme: Dark", subtitle: "Appearance", symbol: "moon") { model.applyTheme("dark") },
             .init(title: "Theme: System", subtitle: "Appearance", symbol: "circle.lefthalf.filled") { model.applyTheme("system") },
+            .init(title: "Show Intro Tour", subtitle: "Action", symbol: "questionmark.circle") { model.presentTour = true },
         ]
         for category in model.categories where category != "Uncategorized" {
             list.append(.init(title: category, subtitle: "Category", symbol: "rectangle.stack") { model.navigate(.category(category)) })
