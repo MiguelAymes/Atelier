@@ -682,15 +682,19 @@ struct LibraryView: View {
                 let y = marquee.pointerViewportY
                 let direction: CGFloat = y > marquee.viewportHeight - edge ? 1 : (y < edge ? -1 : 0)
                 guard direction != 0 else { break }
-                // Clamp at 0: pushing past the viewport edge (into the
-                // toolbar/status bar) sends y out of range and a negative
-                // penetration used to REVERSE the scroll direction.
-                let penetration = max(0, min(1, direction > 0 ? (marquee.viewportHeight - y) / edge : y / edge))
-                let step = direction * (10 + 34 * penetration)
+                // Depth INTO the edge band: 0 at the band's inner boundary,
+                // 1 at the viewport edge — and clamped there when the pointer
+                // pushes past it. Speed ramps up the harder you push; the
+                // old formula measured distance-from-the-edge instead, so
+                // the scroll slowed down the deeper you went.
+                let penetration: CGFloat = direction > 0
+                    ? max(0, min(1, (y - (marquee.viewportHeight - edge)) / edge))
+                    : max(0, min(1, (edge - y) / edge))
+                let step = direction * (6 + 40 * penetration)
                 target += step
                 scrollPosition.scrollTo(point: CGPoint(x: 0, y: target))
                 applyMarqueeSelection(final: false)
-                try? await Task.sleep(for: .milliseconds(16))
+                try? await Task.sleep(for: .milliseconds(8))
             }
             autoscrollTask = nil
         }
