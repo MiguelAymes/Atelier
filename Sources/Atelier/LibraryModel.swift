@@ -483,20 +483,9 @@ final class LibraryModel {
 
     func previewNeighbor(down: Bool) {
         let currentID = previewImageAsset?.id ?? previewVideoAsset?.id ?? previewAnimatedAsset?.id
-        guard let currentID, let frame = cardFrameCache[currentID] else { return }
-        let midX = frame.midX
-        let candidates = cardFrameCache.filter { entry in
-            guard entry.key != currentID else { return false }
-            return down ? entry.value.minY >= frame.maxY - 1 : entry.value.maxY <= frame.minY + 1
-        }
-        // Nearest vertical distance, then closest to the same column.
-        let target = candidates.min(by: { a, b in
-            let da = abs(a.value.midX - midX), db = abs(b.value.midX - midX)
-            let va = down ? a.value.minY - frame.maxY : frame.minY - a.value.maxY
-            let vb = down ? b.value.minY - frame.maxY : frame.minY - b.value.maxY
-            return va == vb ? da < db : va < vb
-        })
-        guard let target, let next = assets.first(where: { $0.id == target.key }) else { return }
+        guard let currentID, let frame = cardFrameCache[currentID],
+              let target = GridGeometry.verticalNeighbor(of: frame, frames: cardFrameCache, down: down),
+              let next = assets.first(where: { $0.id == target }) else { return }
         previewImageAsset = nil; previewVideoAsset = nil; previewAnimatedAsset = nil
         preview(next)
     }
