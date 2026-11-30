@@ -594,18 +594,33 @@ struct LibraryView: View {
         }
     }
 
-    private var normalizedMarquee: CGRect? { marquee.normalizedRect }
 
     private var marqueeOverlay: some View {
         MarqueeOverlayRect(marquee: marquee, accent: palette.accent)
     }
 
-    /// Selection from the cached card frames, so no per-card work happens on
-    /// marquee ticks — one dictionary pass per drag update.
-    private var marqueeSelection: Set<UUID> {
-        guard let rect = normalizedMarquee else { return [] }
-        let base = marquee.additive ? model.selectedIDs : []
-        return base.union(GridGeometry.selection(in: rect, frames: cardFrames))
+    /// Cards under the current rubber band, from the cached card frames —
+    /// one dictionary pass per drag update, no per-card work.
+    private var marqueeTick: Set<UUID> {
+        guard let rect = marquee.normalizedRect else { return [] }
+        return GridGeometry.selection(in: rect, frames: cardFrames)
+    }
+
+    /// The live selection: everything under the band, unioned with everything
+    /// the band has ever covered this drag (so auto-scrolling past cards
+    /// keeps them selected). ⌘-additive drags also keep the pre-existing
+    /// selection.
+    private func applyMarqueeSelection(final: Bool) {
+        marquee.accumulated.formUnion(marqueeTick)
+        var selection = marquee.accumulated
+        if marquee.additive { selection.formUnion(model.selectedIDs) }
+        if final || selection != model.selectedIDs {
+            let now = CFAbsoluteTimeGetCurrent()
+            if final || now - marquee.lastPublish >= 0.08 {
+                marquee.lastPublish = now
+                model.selectedIDs = selection
+            }
+        }
     }
 
     private var marqueeGesture: some Gesture {
@@ -615,48 +630,33 @@ struct LibraryView: View {
                 if marquee.start == nil {
                     // Only begin on empty space: a start inside any card
                     // belongs to that card's own drag (filing, export).
-                    let contentStart = CGPoint(x: value.startLocation.x, y: value.startLocation.y + marquee.scrollOffset)
-                    guard GridGeometry.startsOnEmptySpace(contentStart, frames: cardFrames) else { return }
-                    marquee.start = contentStart
+                    guard GridGeometry.startsOnEmptySpace(value.startLocation, frames: cardFrames) else { return }
+                    marquee.start = value.startLocation
                     marquee.additive = NSEvent.modifierFlags.contains(.command)
+                    marquee.accumulated = []
                     if !marquee.additive { model.selectedIDs = [] }
                 }
                 guard marquee.start != nil else { return }
-                marquee.current = CGPoint(x: value.location.x, y: value.location.y + marquee.scrollOffset)
-                // Publishing a fresh Set re-renders the whole window, so a
-                // fast sweep cost one window rebuild per card crossing —
-                // the drag "thought" every time a new card joined. Publish
-                // changed sets at most ~12 Hz; the rubber band itself stays
-                // at display rate (isolated overlay).
-                let selection = marqueeSelection
-                if selection != model.selectedIDs {
-                    let now = CFAbsoluteTimeGetCurrent()
-                    if now - marquee.lastPublish >= 0.08 {
-                        marquee.lastPublish = now
-                        model.selectedIDs = selection
-                    }
-                }
+                marquee.current = value.location
+                applyMarqueeSelection(final: false)
                 updateMarqueeAutoscroll()
             }
             .onEnded { value in
                 guard marquee.start != nil else { return }
-                // Apply before tearing down: marqueeSelection is empty once
-                // the start point is gone, so clearing first wiped the
-                // selection on every mouse-up.
-                marquee.current = CGPoint(x: value.location.x, y: value.location.y + marquee.scrollOffset)
-                let selection = marqueeSelection
-                if selection != model.selectedIDs { model.selectedIDs = selection }
+                marquee.current = value.location
+                applyMarqueeSelection(final: true)
                 autoscrollTask?.cancel()
                 autoscrollTask = nil
                 marquee.start = nil
                 marquee.current = .zero
                 marquee.additive = false
+                marquee.accumulated = []
             }
     }
 
     /// Dragging into the top/bottom edge band scrolls the grid under the
-    /// marquee, extending the selection past the visible cards. Speed ramps
-    /// with how deep the pointer sits in the band.
+    /// marquee; cards passing through the band accumulate into the selection.
+    /// Speed ramps with how deep the pointer sits in the band.
     private func updateMarqueeAutoscroll() {
         let edge: CGFloat = 56
         guard marquee.start != nil, marquee.viewportHeight > 0 else { return }
@@ -664,18 +664,16 @@ struct LibraryView: View {
         guard y < edge || y > marquee.viewportHeight - edge else { return }
         guard autoscrollTask == nil else { return }
         autoscrollTask = Task { @MainActor in
+            var target = marquee.scrollOffset
             while !Task.isCancelled, marquee.start != nil {
                 let y = marquee.pointerViewportY
                 let direction: CGFloat = y > marquee.viewportHeight - edge ? 1 : (y < edge ? -1 : 0)
                 guard direction != 0 else { break }
                 let penetration = min(1, direction > 0 ? (marquee.viewportHeight - y) / edge : y / edge)
                 let step = direction * (10 + 34 * penetration)
-                let newOffset = marquee.scrollOffset + step
-                scrollPosition.scrollTo(point: CGPoint(x: 0, y: newOffset))
-                marquee.scrollOffset = newOffset
-                marquee.current = CGPoint(x: marquee.current.x, y: marquee.current.y + step)
-                let selection = marqueeSelection
-                if selection != model.selectedIDs { model.selectedIDs = selection }
+                target += step
+                scrollPosition.scrollTo(point: CGPoint(x: 0, y: target))
+                applyMarqueeSelection(final: false)
                 try? await Task.sleep(for: .milliseconds(16))
             }
             autoscrollTask = nil
@@ -753,7 +751,6 @@ struct LibraryView: View {
                         }
                     }
                     .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 28)
-                    .coordinateSpace(name: "gridContent")
                     .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.1), value: model.visibleAssets.count)
                 }
                 .focusable().focused($gridFocused).focusEffectDisabled()
@@ -773,6 +770,7 @@ struct LibraryView: View {
                 .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
                 .onKeyPress(.downArrow) { moveSelectionVertical(down: true); return .handled }
                 .onKeyPress(.upArrow) { moveSelectionVertical(down: false); return .handled }
+                .coordinateSpace(name: "gridArea")
                 .overlay(alignment: .trailing) { indexScrubber() }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
                 // The marquee rect is pinned to content coordinates, so while
@@ -1130,15 +1128,18 @@ struct LibraryView: View {
 /// re-evaluated the entire window — sidebar, toolbar, every card — on each
 /// mouse move, which made the rubber band lag the cursor.
 final class MarqueeGestureState: ObservableObject {
-    // Rect corners in scroll-CONTENT coordinates, so the selection stays
-    // pinned to what it covered while the view auto-scrolls underneath.
+    // Rect corners in VIEWPORT coordinates. The selection itself accumulates
+    // (see `accumulated`), so cards that scroll past under the band during
+    // auto-scroll stay selected without any viewport↔content coordinate
+    // conversion — that conversion silently desynced and broke selection.
     @Published var start: CGPoint?
     @Published var current: CGPoint = .zero
-    @Published var scrollOffset: CGFloat = 0
     var additive = false
     var lastPublish: TimeInterval = 0
     var pointerViewportY: CGFloat = 0
     var viewportHeight: CGFloat = 0
+    var scrollOffset: CGFloat = 0
+    var accumulated: Set<UUID> = []
 
     var normalizedRect: CGRect? {
         guard let start else { return nil }
@@ -1159,7 +1160,7 @@ private struct MarqueeOverlayRect: View {
                 .fill(accent.opacity(0.10))
                 .overlay(Rectangle().stroke(accent.opacity(0.45), lineWidth: 1))
                 .frame(width: rect.width, height: rect.height)
-                .position(x: rect.midX, y: rect.midY - marquee.scrollOffset)
+                .position(x: rect.midX, y: rect.midY)
                 .allowsHitTesting(false)
         }
     }
@@ -1218,10 +1219,10 @@ struct AssetCard: View {
         .animation(reduceMotion || marqueeActive ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
         .animation(reduceMotion ? nil : (isHovered ? .easeOut(duration: 0.16) : .easeOut(duration: 0.1)), value: isHovered)
         .onHover { isHovered = $0 }
-        // Frame reported to the marquee cache, in scroll-content coordinates
-        // (stable while the grid scrolls under a drag); fires on layout changes only.
+        // Frame reported to the marquee cache, in viewport coordinates
+        // (same space as the rubber band); fires on layout changes only.
         .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .named("gridContent"))
+            proxy.frame(in: .named("gridArea"))
         } action: { frame in
             onCardFrame?(frame)
         }
