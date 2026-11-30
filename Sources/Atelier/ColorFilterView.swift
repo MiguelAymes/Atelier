@@ -99,7 +99,7 @@ struct ColorSearchMenu: View {
             }
         }
         .padding(14).frame(width: 226)
-        .background(palette.canvas)
+        .background(palette.elevated)
         .onAppear { syncPicker(with: model.colorFilterHex ?? "#FF0000") }
     }
 
