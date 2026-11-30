@@ -128,6 +128,24 @@ struct ZoomMatch: ViewModifier {
 
 enum PreviewStyle { case card, bare }
 
+/// Card chrome for previews; bare (image viewer) drops the elevated panel so
+/// letterboxed space shows the dimmed library through.
+struct PreviewPanelChrome: ViewModifier {
+    let style: PreviewStyle
+    let palette: Palette
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .card:
+            content
+                .background(palette.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+        case .bare:
+            content
+        }
+    }
+}
+
 struct EyebrowLabel: View {
     let text: String
     @Environment(\.palette) private var palette
@@ -602,15 +620,21 @@ struct LibraryView: View {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
                 if marqueeStart == nil {
+                    // Only begin on empty space: a start inside any card
+                    // belongs to that card's own drag (filing, export).
+                    let origin = value.startLocation
+                    guard !cardFrames.values.contains(where: { $0.insetBy(dx: -2, dy: -2).contains(origin) }) else { return }
                     marqueeStart = value.startLocation
                     marqueeAdditive = NSEvent.modifierFlags.contains(.command)
                     if !marqueeAdditive { model.selectedIDs = [] }
                 }
+                guard marqueeStart != nil else { return }
                 // Single invalidation per tick: rect + selection together.
                 marqueeCurrent = value.location
                 model.selectedIDs = marqueeSelection
             }
             .onEnded { _ in
+                guard marqueeStart != nil else { return }
                 marqueeStart = nil
                 model.selectedIDs = marqueeSelection
             }
@@ -646,7 +670,10 @@ struct LibraryView: View {
                         ForEach(model.visibleAssets) { asset in
                             AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query,
                                 marqueeActive: marqueeStart != nil,
-                                onCardFrame: { frame in cardFrames[asset.id] = frame },
+                                onCardFrame: { frame in
+                                    cardFrames[asset.id] = frame
+                                    model.cardFrameCache[asset.id] = frame
+                                },
                                 zoomNamespace: previewZoom,
                                 zoomed: model.previewImageAsset?.id == asset.id || model.previewVideoAsset?.id == asset.id || model.previewAnimatedAsset?.id == asset.id)
                                 .contentShape(Rectangle())
@@ -683,10 +710,6 @@ struct LibraryView: View {
                                 .accessibilityAction(named: "Preview") { model.preview(asset) }
                         }
                     }
-                    // Marquee starts only where no card covers: the clear
-                    // background's gesture loses hit-testing to the cards,
-                    // so card-originated drags go to onDrag instead.
-                    .background(Color.clear.contentShape(Rectangle()).gesture(marqueeGesture))
                     .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 28)
                     .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.1), value: model.visibleAssets.count)
                 }
@@ -708,6 +731,7 @@ struct LibraryView: View {
                 .overlay(alignment: .trailing) { indexScrubber(proxy) }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
                 .coordinateSpace(name: "gridArea")
+                .simultaneousGesture(marqueeGesture)
         }
         .id(model.scope)
         .transition(.opacity)
@@ -852,6 +876,7 @@ struct LibraryView: View {
             floatingPreview(asset.id, style: .bare) {
                 ImageViewerView(url: model.repository.fileURL(for: asset), title: asset.name,
                     onClose: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewImageAsset = nil } })
+                    .onDrag { AssetDragging.provider(ids: [asset.id], fileURL: model.repository.fileURL(for: asset)) }
                     .id(asset.id)
             } dismiss: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewImageAsset = nil } }
         } else if let asset = model.previewVideoAsset {
@@ -905,28 +930,19 @@ struct LibraryView: View {
             Rectangle().fill(.black.opacity(style == .bare ? 0.55 : 0.45)).ignoresSafeArea()
                 .onTapGesture(perform: dismiss)
                 .accessibilityLabel("Close preview")
-            if style == .bare {
-                // Bare (image viewer): letterboxed space shows the dimmed
-                // library instead of an opaque panel.
-                content()
-                    .matchedGeometryEffect(id: zoomID, in: previewZoom)
-                    .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.96).combined(with: .opacity),
-                        removal: .opacity))
-            } else {
-                content()
-                    .background(palette.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .matchedGeometryEffect(id: zoomID, in: previewZoom)
-                    .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
-                    .transition(.asymmetric(
-                        insertion: .scale(scale: 0.96).combined(with: .opacity),
-                        removal: .opacity))
-            }
+            // Matched geometry drives the open/close morph; the explicit
+            // scale transition is gone because composing it with the
+            // geometry morph collapsed toward the top-leading corner.
+            content()
+                .modifier(PreviewPanelChrome(style: style, palette: palette))
+                .matchedGeometryEffect(id: zoomID, in: previewZoom)
+                .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
+                .transition(.opacity)
         }
         .onKeyPress(.leftArrow) { model.previewNeighbor(-1); return .handled }
         .onKeyPress(.rightArrow) { model.previewNeighbor(1); return .handled }
+        .onKeyPress(.upArrow) { model.previewNeighbor(down: false); return .handled }
+        .onKeyPress(.downArrow) { model.previewNeighbor(down: true); return .handled }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.previewVideoAsset?.id)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.previewAnimatedAsset?.id)
     }

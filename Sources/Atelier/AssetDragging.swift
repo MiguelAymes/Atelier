@@ -10,13 +10,22 @@ extension UTType {
 /// selected card drags the whole selection). Finder export stays on the
 /// context menu's Export Original.
 enum AssetDragging {
-    static func provider(ids: [UUID]) -> NSItemProvider {
+    /// One provider, two representations: internal ids for folders and tags,
+    /// and the managed file URL so the same drag exports when dropped in
+    /// Finder.
+    static func provider(ids: [UUID], fileURL: URL? = nil) -> NSItemProvider {
         let provider = NSItemProvider()
         provider.suggestedName = ids.count == 1 ? "1 asset" : "\(ids.count) assets"
         provider.registerDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier, visibility: .ownProcess) { completion in
             let data = (try? JSONEncoder().encode(ids)) ?? Data()
             Task { @MainActor in completion(data, nil) }
             return nil
+        }
+        if let fileURL {
+            provider.registerFileRepresentation(forTypeIdentifier: UTType.fileURL.identifier, fileOptions: [], visibility: .all) { completion in
+                completion(fileURL, false, nil)
+                return nil
+            }
         }
         return provider
     }
