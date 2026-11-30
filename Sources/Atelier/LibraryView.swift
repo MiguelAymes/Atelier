@@ -612,8 +612,7 @@ struct LibraryView: View {
     private var marqueeSelection: Set<UUID> {
         guard let rect = normalizedMarquee else { return [] }
         let base = marqueeAdditive ? model.selectedIDs : []
-        let hits = cardFrames.filter { $0.value.intersects(rect) }.map(\.key)
-        return base.union(hits)
+        return base.union(GridGeometry.selection(in: rect, frames: cardFrames))
     }
 
     private var marqueeGesture: some Gesture {
@@ -622,8 +621,7 @@ struct LibraryView: View {
                 if marqueeStart == nil {
                     // Only begin on empty space: a start inside any card
                     // belongs to that card's own drag (filing, export).
-                    let origin = value.startLocation
-                    guard !cardFrames.values.contains(where: { $0.insetBy(dx: -2, dy: -2).contains(origin) }) else { return }
+                    guard GridGeometry.startsOnEmptySpace(value.startLocation, frames: cardFrames) else { return }
                     marqueeStart = value.startLocation
                     marqueeAdditive = NSEvent.modifierFlags.contains(.command)
                     if !marqueeAdditive { model.selectedIDs = [] }
