@@ -775,6 +775,11 @@ struct LibraryView: View {
                 .onKeyPress(.upArrow) { moveSelectionVertical(down: false); return .handled }
                 .overlay(alignment: .trailing) { indexScrubber() }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
+                // The marquee rect is pinned to content coordinates, so while
+                // auto-scrolling its top edge legitimately moves above the
+                // viewport — clip it to the grid area instead of letting it
+                // render over the toolbar.
+                .clipped()
                 .scrollPosition($scrollPosition)
                 .onScrollGeometryChange(for: CGFloat.self) { geo in
                     geo.contentOffset.y
