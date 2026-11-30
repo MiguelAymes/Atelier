@@ -39,6 +39,7 @@ final class LibraryModel {
     var presentNewFolder = false
     var presentAutomationSettings = false
     var presentCommandPalette = false
+    var presentTour = false
     var toast: ToastMessage?
     private var toastDismissTask: Task<Void, Never>?
     var automationSettings = AutomationSettings()
@@ -178,6 +179,7 @@ final class LibraryModel {
             appearance = automationSettings
         } catch { errorMessage = error.localizedDescription }
         isLoading = false
+        if !UserDefaults.standard.bool(forKey: "Atelier.tourCompleted") { presentTour = true }
         backfillColors()
         backfillMediaThumbnails()
     }
