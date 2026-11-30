@@ -226,3 +226,50 @@ struct Fixture {
     try await fixture.repository.purgeAssets(ids: [UUID(), asset.id])
     #expect(try await fixture.repository.assets().isEmpty)
 }
+
+@Test func referenceImportSkipsCopyAndPurgeLeavesFileUntouched() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let source = try fixture.image()
+    let original = try Data(contentsOf: source)
+    guard case .imported(let asset) = try await fixture.repository.importFile(source, reference: true) else {
+        Issue.record("Import failed"); return
+    }
+    #expect(asset.originalPath == source.path)
+    // Nothing was copied into the library — only the thumbnail exists.
+    let originals = try FileManager.default.contentsOfDirectory(
+        at: fixture.root.appendingPathComponent("Originals"), includingPropertiesForKeys: nil)
+    #expect(originals.isEmpty)
+    #expect(try Data(contentsOf: fixture.repository.thumbnailURL(for: asset)).count > 0)
+    #expect(try Data(contentsOf: fixture.repository.fileURL(for: asset)) == original)
+    // A second import of the same file is a duplicate, never a copy.
+    guard case .duplicate = try await fixture.repository.importFile(source, reference: true) else {
+        Issue.record("Expected duplicate"); return
+    }
+    // Purge forgets the entry and thumbnail but the referenced file survives.
+    var trashed = asset
+    trashed.isTrashed = true
+    try await fixture.repository.update(trashed)
+    try await fixture.repository.purgeAssets(ids: [asset.id])
+    #expect(try await fixture.repository.assets().isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: fixture.repository.thumbnailURL(for: asset).path))
+    #expect(try Data(contentsOf: source) == original)
+}
+
+@Test func reimportRelinksReferenceWhoseFileWentMissing() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let first = try fixture.file("Link.txt")
+    guard case .imported(let asset) = try await fixture.repository.importFile(first, reference: true) else {
+        Issue.record("Import failed"); return
+    }
+    // The recorded file disappears; the same bytes reappear elsewhere.
+    try FileManager.default.removeItem(at: first)
+    let second = try fixture.file("Relocated.txt")
+    guard case .repaired(let relinked) = try await fixture.repository.importFile(second, reference: true) else {
+        Issue.record("Expected repaired re-link"); return
+    }
+    #expect(relinked.id == asset.id)
+    #expect(relinked.originalPath == second.path)
+    #expect(try await fixture.repository.assets().count == 1)
+}
