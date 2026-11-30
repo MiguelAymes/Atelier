@@ -464,13 +464,39 @@ final class LibraryModel {
         } else { previewURL = repository.fileURL(for: asset) }
     }
 
-    /// Steps the open preview to a neighboring visible asset.
+    /// Steps the open preview to a neighboring visible asset. Vertical
+    /// directions use the cached card frames to find the nearest card in the
+    /// same column.
     func previewNeighbor(_ delta: Int) {
         let list = visibleAssets
         let currentID = previewImageAsset?.id ?? previewVideoAsset?.id ?? previewAnimatedAsset?.id
         guard let currentID, let index = list.firstIndex(where: { $0.id == currentID }) else { return }
         let next = list[min(max(index + delta, list.startIndex), list.index(before: list.endIndex))]
         guard next.id != currentID else { return }
+        previewImageAsset = nil; previewVideoAsset = nil; previewAnimatedAsset = nil
+        preview(next)
+    }
+
+    /// Sets the card frame cache the model needs for vertical navigation.
+    /// Populated by the grid; frames are in grid-content coordinates.
+    var cardFrameCache: [UUID: CGRect] = [:]
+
+    func previewNeighbor(down: Bool) {
+        let currentID = previewImageAsset?.id ?? previewVideoAsset?.id ?? previewAnimatedAsset?.id
+        guard let currentID, let frame = cardFrameCache[currentID] else { return }
+        let midX = frame.midX
+        let candidates = cardFrameCache.filter { entry in
+            guard entry.key != currentID else { return false }
+            return down ? entry.value.minY >= frame.maxY - 1 : entry.value.maxY <= frame.minY + 1
+        }
+        // Nearest vertical distance, then closest to the same column.
+        let target = candidates.min(by: { a, b in
+            let da = abs(a.value.midX - midX), db = abs(b.value.midX - midX)
+            let va = down ? a.value.minY - frame.maxY : frame.minY - a.value.maxY
+            let vb = down ? b.value.minY - frame.maxY : frame.minY - b.value.maxY
+            return va == vb ? da < db : va < vb
+        })
+        guard let target, let next = assets.first(where: { $0.id == target.key }) else { return }
         previewImageAsset = nil; previewVideoAsset = nil; previewAnimatedAsset = nil
         preview(next)
     }
