@@ -178,9 +178,7 @@ struct LibraryView: View {
     @Namespace private var densityPill
     @Namespace private var previewZoom
     @State private var hoveredScope: LibraryScope?
-    @State private var marqueeStart: CGPoint?
-    @State private var marqueeCurrent: CGPoint = .zero
-    @State private var marqueeAdditive = false
+    @State private var marquee = MarqueeGestureState()
     @State private var cardFrames: [UUID: CGRect] = [:]
 
     /// Reading `model.appearance` here makes the whole window re-render the
@@ -310,6 +308,9 @@ struct LibraryView: View {
         ForEach(model.categories, id: \.self) { category in
             if model.count(for: .category(category)) > 0 {
                 navigationRow(category, symbol: "square.stack", scope: .category(category))
+                    .onDrop(of: [UTType.atelierAssets], delegate: AssetDropDelegate(
+                        onAssets: { ids in model.assignCategory(category, to: ids) },
+                        acceptsImport: false))
             }
         }
         if model.activeAssets.isEmpty {
@@ -591,59 +592,50 @@ struct LibraryView: View {
         }
     }
 
-    private var normalizedMarquee: CGRect? {
-        guard let start = marqueeStart else { return nil }
-        return CGRect(x: min(start.x, marqueeCurrent.x), y: min(start.y, marqueeCurrent.y),
-            width: abs(marqueeCurrent.x - start.x), height: abs(marqueeCurrent.y - start.y))
-    }
+    private var normalizedMarquee: CGRect? { marquee.normalizedRect }
 
     private var marqueeOverlay: some View {
-        Group {
-            if let rect = normalizedMarquee {
-                Rectangle()
-                    .fill(palette.accent.opacity(0.10))
-                    .overlay(Rectangle().stroke(palette.accent.opacity(0.45), lineWidth: 1))
-                    .frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
-                    .allowsHitTesting(false)
-            }
-        }
+        MarqueeOverlayRect(marquee: marquee, accent: palette.accent)
     }
 
     /// Selection from the cached card frames, so no per-card work happens on
     /// marquee ticks — one dictionary pass per drag update.
     private var marqueeSelection: Set<UUID> {
         guard let rect = normalizedMarquee else { return [] }
-        let base = marqueeAdditive ? model.selectedIDs : []
+        let base = marquee.additive ? model.selectedIDs : []
         return base.union(GridGeometry.selection(in: rect, frames: cardFrames))
     }
 
     private var marqueeGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
-                if marqueeStart == nil {
+                if marquee.start == nil {
                     // Only begin on empty space: a start inside any card
                     // belongs to that card's own drag (filing, export).
                     guard GridGeometry.startsOnEmptySpace(value.startLocation, frames: cardFrames) else { return }
-                    marqueeStart = value.startLocation
-                    marqueeAdditive = NSEvent.modifierFlags.contains(.command)
-                    if !marqueeAdditive { model.selectedIDs = [] }
+                    marquee.start = value.startLocation
+                    marquee.additive = NSEvent.modifierFlags.contains(.command)
+                    if !marquee.additive { model.selectedIDs = [] }
                 }
-                guard marqueeStart != nil else { return }
-                // Single invalidation per tick: rect + selection together.
-                marqueeCurrent = value.location
-                model.selectedIDs = marqueeSelection
+                guard marquee.start != nil else { return }
+                marquee.current = value.location
+                // Publishing a fresh Set on every mouse-move re-rendered the
+                // whole window per tick even when the selection was unchanged
+                // — the drag felt sluggish. Only publish actual changes.
+                let selection = marqueeSelection
+                if selection != model.selectedIDs { model.selectedIDs = selection }
             }
             .onEnded { value in
-                guard marqueeStart != nil else { return }
+                guard marquee.start != nil else { return }
                 // Apply before tearing down: marqueeSelection is empty once
-                // marqueeStart is nil, so clearing first wiped the selection
-                // on every mouse-up.
-                marqueeCurrent = value.location
-                model.selectedIDs = marqueeSelection
-                marqueeStart = nil
-                marqueeCurrent = .zero
-                marqueeAdditive = false
+                // the start point is gone, so clearing first wiped the
+                // selection on every mouse-up.
+                marquee.current = value.location
+                let selection = marqueeSelection
+                if selection != model.selectedIDs { model.selectedIDs = selection }
+                marquee.start = nil
+                marquee.current = .zero
+                marquee.additive = false
             }
     }
 
@@ -676,7 +668,7 @@ struct LibraryView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
                         ForEach(model.visibleAssets) { asset in
                             AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query,
-                                marqueeActive: marqueeStart != nil,
+                                marqueeActive: marquee.start != nil,
                                 onCardFrame: { frame in
                                     cardFrames[asset.id] = frame
                                     model.cardFrameCache[asset.id] = frame
@@ -686,7 +678,7 @@ struct LibraryView: View {
                                 .contentShape(Rectangle())
                                 .contextMenu {
                                     Button { model.preview(asset) } label: { Label("Quick Look", systemImage: "eye") }
-                                    Button { model.organize(ids: [asset.id]) } label: { Label("Generate labels & description", systemImage: "sparkles") }
+                                    Button { model.organize(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]) } label: { Label("Generate labels & description", systemImage: "sparkles") }
                                         .disabled(asset.isTrashed)
                                     Button { model.mutate(asset.id) { $0.isFavorite.toggle() } } label: {
                                         Label(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites",
@@ -735,10 +727,15 @@ struct LibraryView: View {
                 }
                 .onKeyPress(.rightArrow) { moveSelection(1); return .handled }
                 .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
+                .onKeyPress(.downArrow) { moveSelectionVertical(down: true); return .handled }
+                .onKeyPress(.upArrow) { moveSelectionVertical(down: false); return .handled }
                 .overlay(alignment: .trailing) { indexScrubber(proxy) }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
                 .coordinateSpace(name: "gridArea")
                 .simultaneousGesture(marqueeGesture)
+                // Clicking empty grid space (cards claim their own taps)
+                // dismisses the selection.
+                .onTapGesture { if !model.selectedIDs.isEmpty { model.selectedIDs = [] } }
         }
         .id(model.scope)
         .transition(.opacity)
@@ -1019,7 +1016,7 @@ struct LibraryView: View {
 
     @ViewBuilder private func assetMenu(_ asset: Asset) -> some View {
         Button("Quick Look") { model.preview(asset) }
-        if !asset.isTrashed { Button("Generate Labels & Description") { model.organize(ids: [asset.id]) } }
+        if !asset.isTrashed { Button("Generate Labels & Description") { model.organize(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]) } }
         Button(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites") { model.mutate(asset.id) { $0.isFavorite.toggle() } }
         Button("Export Original…") { model.export(asset) }
         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.repository.fileURL(for: asset)]) }
@@ -1051,6 +1048,56 @@ struct LibraryView: View {
         guard !assets.isEmpty else { return }
         let current = assets.firstIndex { model.selectedIDs.contains($0.id) } ?? (offset > 0 ? -1 : assets.count)
         model.selectedIDs = [assets[min(assets.count - 1, max(0, current + offset))].id]
+    }
+
+    /// Vertical arrow navigation walks the visual grid (same column, next
+    /// row) via the cached card frames; at the grid's edge it falls back to
+    /// the next asset in list order.
+    private func moveSelectionVertical(down: Bool) {
+        let assets = model.visibleAssets
+        guard !assets.isEmpty else { return }
+        if let current = assets.first(where: { model.selectedIDs.contains($0.id) }),
+           let frame = cardFrames[current.id],
+           let neighbor = GridGeometry.verticalNeighbor(of: frame, frames: cardFrames, down: down),
+           assets.contains(where: { $0.id == neighbor }) {
+            model.selectedIDs = [neighbor]
+        } else {
+            moveSelection(down ? 1 : -1)
+        }
+    }
+}
+
+/// Marquee drag state kept in its own object so per-tick rect updates
+/// re-render only the overlay. Driving these through LibraryView @State
+/// re-evaluated the entire window — sidebar, toolbar, every card — on each
+/// mouse move, which made the rubber band lag the cursor.
+final class MarqueeGestureState: ObservableObject {
+    @Published var start: CGPoint?
+    @Published var current: CGPoint = .zero
+    var additive = false
+
+    var normalizedRect: CGRect? {
+        guard let start else { return nil }
+        return CGRect(x: min(start.x, current.x), y: min(start.y, current.y),
+            width: abs(current.x - start.x), height: abs(current.y - start.y))
+    }
+}
+
+/// The only view that observes the live rect; everything else hears about a
+/// marquee through `model.selectedIDs` and only when that set really changed.
+private struct MarqueeOverlayRect: View {
+    @ObservedObject var marquee: MarqueeGestureState
+    let accent: Color
+
+    var body: some View {
+        if let rect = marquee.normalizedRect {
+            Rectangle()
+                .fill(accent.opacity(0.10))
+                .overlay(Rectangle().stroke(accent.opacity(0.45), lineWidth: 1))
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+                .allowsHitTesting(false)
+        }
     }
 }
 

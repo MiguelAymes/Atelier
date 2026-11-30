@@ -377,6 +377,19 @@ final class LibraryModel {
         showToast("Tagged \(count) \(count == 1 ? "asset" : "assets") “\(tag)”")
     }
 
+    /// Files dragged assets under a sidebar category (dropping a card on a
+    /// category row adopts that category).
+    func assignCategory(_ category: String, to ids: [UUID]) {
+        var count = 0
+        for id in ids {
+            guard let asset = assets.first(where: { $0.id == id }), asset.category != category else { continue }
+            mutate(id) { $0.category = category }
+            count += 1
+        }
+        guard count > 0 else { return }
+        showToast("Filed \(count) \(count == 1 ? "asset" : "assets") under \(category)")
+    }
+
     func trashSelected() {
         let ids = Array(selectedIDs)
         for id in ids { mutate(id) { $0.isTrashed = true } }
