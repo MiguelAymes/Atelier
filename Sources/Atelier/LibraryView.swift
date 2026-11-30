@@ -682,7 +682,10 @@ struct LibraryView: View {
                 let y = marquee.pointerViewportY
                 let direction: CGFloat = y > marquee.viewportHeight - edge ? 1 : (y < edge ? -1 : 0)
                 guard direction != 0 else { break }
-                let penetration = min(1, direction > 0 ? (marquee.viewportHeight - y) / edge : y / edge)
+                // Clamp at 0: pushing past the viewport edge (into the
+                // toolbar/status bar) sends y out of range and a negative
+                // penetration used to REVERSE the scroll direction.
+                let penetration = max(0, min(1, direction > 0 ? (marquee.viewportHeight - y) / edge : y / edge))
                 let step = direction * (10 + 34 * penetration)
                 target += step
                 scrollPosition.scrollTo(point: CGPoint(x: 0, y: target))
