@@ -619,11 +619,19 @@ struct LibraryView: View {
                 }
                 guard marquee.start != nil else { return }
                 marquee.current = value.location
-                // Publishing a fresh Set on every mouse-move re-rendered the
-                // whole window per tick even when the selection was unchanged
-                // — the drag felt sluggish. Only publish actual changes.
+                // Publishing a fresh Set re-renders the whole window, so a
+                // fast sweep cost one window rebuild per card crossing —
+                // the drag "thought" every time a new card joined. Publish
+                // changed sets at most ~12 Hz; the rubber band itself stays
+                // at display rate (isolated overlay).
                 let selection = marqueeSelection
-                if selection != model.selectedIDs { model.selectedIDs = selection }
+                if selection != model.selectedIDs {
+                    let now = CFAbsoluteTimeGetCurrent()
+                    if now - marquee.lastPublish >= 0.08 {
+                        marquee.lastPublish = now
+                        model.selectedIDs = selection
+                    }
+                }
             }
             .onEnded { value in
                 guard marquee.start != nil else { return }
@@ -670,6 +678,7 @@ struct LibraryView: View {
                             AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query,
                                 marqueeActive: marquee.start != nil,
                                 onCardFrame: { frame in
+                                    guard cardFrames[asset.id] != frame else { return }
                                     cardFrames[asset.id] = frame
                                     model.cardFrameCache[asset.id] = frame
                                 },
@@ -1075,6 +1084,7 @@ final class MarqueeGestureState: ObservableObject {
     @Published var start: CGPoint?
     @Published var current: CGPoint = .zero
     var additive = false
+    var lastPublish: TimeInterval = 0
 
     var normalizedRect: CGRect? {
         guard let start else { return nil }
