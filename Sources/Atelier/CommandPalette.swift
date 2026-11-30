@@ -5,10 +5,10 @@ import AtelierCore
 /// the library. Enter runs, arrows move, Esc or an outside click closes.
 struct CommandPalette: View {
     @Bindable var model: LibraryModel
+    let palette: Palette
     @State private var query = ""
     @State private var selection = 0
     @FocusState private var fieldFocused: Bool
-    @Environment(\.palette) private var palette
 
     private struct Command: Identifiable {
         let id = UUID()
@@ -83,7 +83,7 @@ struct CommandPalette: View {
                     }
                     .padding(7)
                 }
-                .frame(maxHeight: 340)
+                .frame(maxHeight: 400)
             }
         }
         .frame(width: 540)

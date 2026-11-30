@@ -13,8 +13,8 @@ struct ToastMessage: Identifiable {
 /// Elevation is the only shadow in the app, so it reads as floating chrome.
 struct ToastView: View {
     let toast: ToastMessage
+    let palette: Palette
     let dismiss: () -> Void
-    @Environment(\.palette) private var palette
 
     var body: some View {
         HStack(spacing: 14) {
