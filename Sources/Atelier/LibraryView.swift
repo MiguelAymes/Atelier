@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import QuickLook
+import UniformTypeIdentifiers
 import AtelierCore
 
 /// Theme colors derived from the saved appearance settings. Injected into the
@@ -139,6 +140,9 @@ struct LibraryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var filterPill
     @Namespace private var densityPill
+    @State private var marqueeStart: CGPoint?
+    @State private var marqueeCurrent: CGPoint = .zero
+    @State private var marqueeAdditive = false
 
     /// Reading `model.appearance` here makes the whole window re-render the
     /// moment the theme changes, and feeds the palette to every child view.
@@ -152,6 +156,7 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 header
                 Divider()
+                if !activeFilterChips.isEmpty { filterChipsRow }
                 filters
                 selectionBar
                 grid
@@ -236,6 +241,97 @@ struct LibraryView: View {
         .onChange(of: model.kind) { _, _ in model.selectedIDs = [] }
     }
 
+    @ViewBuilder
+    private var sidebarSections: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            sidebarLibrary
+            sidebarCategories
+            sidebarFolders
+            sidebarTags
+        }.padding(.horizontal, 12)
+    }
+
+    @ViewBuilder
+    private var sidebarLibrary: some View {
+        EyebrowLabel("LIBRARY").padding(.horizontal, 14).padding(.bottom, 9)
+        navigationRow("All assets", symbol: "square.grid.2x2", scope: .all)
+        navigationRow("Favorites", symbol: "heart", scope: .favorites)
+        navigationRow("Recently added", symbol: "clock", scope: .recent)
+        navigationRow("Untagged", symbol: "tag.slash", scope: .untagged)
+    }
+
+    @ViewBuilder
+    private var sidebarCategories: some View {
+        HStack {
+            EyebrowLabel("CATEGORIES")
+            Spacer()
+            Button { model.presentAutomationSettings = true } label: { Image(systemName: "gearshape").font(.system(size: 12)) }
+                .buttonStyle(PressScale()).accessibilityLabel("Settings: categories, AI, and appearance").disabled(model.isOrganizing)
+        }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
+        ForEach(model.categories, id: \.self) { category in
+            if model.count(for: .category(category)) > 0 {
+                navigationRow(category, symbol: "square.stack", scope: .category(category))
+            }
+        }
+        if model.activeAssets.isEmpty {
+            Text("Sorted as you collect").font(.system(size: 11)).foregroundStyle(palette.secondary)
+                .padding(.horizontal, 14).padding(.vertical, 5)
+        }
+    }
+
+    @ViewBuilder
+    private var sidebarFolders: some View {
+        HStack {
+            EyebrowLabel("FOLDERS")
+            Spacer()
+            Button { folderName = ""; model.presentNewFolder = true } label: {
+                Image(systemName: "plus").font(.system(size: 12, weight: .medium))
+            }.buttonStyle(PressScale()).help("New folder · ⇧⌘N").accessibilityLabel("New folder")
+        }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
+        if model.folders.isEmpty {
+            Button { model.presentNewFolder = true } label: {
+                Label("Create your first folder", systemImage: "folder.badge.plus")
+                    .font(.system(size: 11)).foregroundStyle(palette.secondary)
+            }.buttonStyle(PressScale()).padding(.horizontal, 14).padding(.vertical, 8)
+        }
+        ForEach(model.folders) { folder in
+            folderRow(folder)
+        }
+    }
+
+    private func folderRow(_ folder: AssetFolder) -> some View {
+        navigationRow(folder.name, symbol: "folder", scope: .folder(folder.id))
+            .contextMenu {
+                Button { renamingFolder = folder; folderName = folder.name } label: {
+                    Label("Rename…", systemImage: "pencil")
+                }
+                Button(role: .destructive) { deletingFolder = folder } label: {
+                    Label("Delete Folder…", systemImage: "folder.badge.minus")
+                }
+            }
+            .onDrop(of: [UTType.atelierAssets, .fileURL], delegate: AssetDropDelegate(
+                onAssets: { ids in model.fileAssets(ids, into: folder.id) },
+                onImportURLs: { urls in Task { await model.importURLs(urls, into: folder.id) } },
+                acceptsImport: !model.isImporting))
+    }
+
+    @ViewBuilder
+    private var sidebarTags: some View {
+        if !model.tags.isEmpty {
+            EyebrowLabel("TAGS").padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
+            ForEach(model.tags, id: \.self) { tag in
+                tagRow(tag)
+            }
+        }
+    }
+
+    private func tagRow(_ tag: String) -> some View {
+        navigationRow(tag, symbol: "number", scope: .tag(tag))
+            .onDrop(of: [UTType.atelierAssets], delegate: AssetDropDelegate(
+                onAssets: { ids in model.tagAssets(ids, with: tag) },
+                acceptsImport: false))
+    }
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 11) {
@@ -248,63 +344,7 @@ struct LibraryView: View {
             .padding(.horizontal, 23).padding(.top, 48).padding(.bottom, 35)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    EyebrowLabel("LIBRARY").padding(.horizontal, 14).padding(.bottom, 9)
-                    navigationRow("All assets", symbol: "square.grid.2x2", scope: .all)
-                    navigationRow("Favorites", symbol: "heart", scope: .favorites)
-                    navigationRow("Recently added", symbol: "clock", scope: .recent)
-                    navigationRow("Untagged", symbol: "tag.slash", scope: .untagged)
-                    HStack {
-                        EyebrowLabel("CATEGORIES")
-                        Spacer()
-                        Button { model.presentAutomationSettings = true } label: { Image(systemName: "gearshape").font(.system(size: 12)) }
-                            .buttonStyle(PressScale()).accessibilityLabel("Settings: categories, AI, and appearance").disabled(model.isOrganizing)
-                    }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
-                    ForEach(model.categories, id: \.self) { category in
-                        if model.count(for: .category(category)) > 0 {
-                            navigationRow(category, symbol: "square.stack", scope: .category(category))
-                        }
-                    }
-                    if model.activeAssets.isEmpty {
-                        Text("Sorted as you collect").font(.system(size: 11)).foregroundStyle(palette.secondary)
-                            .padding(.horizontal, 14).padding(.vertical, 5)
-                    }
-                    HStack {
-                        EyebrowLabel("FOLDERS")
-                        Spacer()
-                        Button { folderName = ""; model.presentNewFolder = true } label: {
-                            Image(systemName: "plus").font(.system(size: 12, weight: .medium))
-                        }.buttonStyle(PressScale()).help("New folder · ⇧⌘N").accessibilityLabel("New folder")
-                    }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
-                    if model.folders.isEmpty {
-                        Button { model.presentNewFolder = true } label: {
-                            Label("Create your first folder", systemImage: "folder.badge.plus")
-                                .font(.system(size: 11)).foregroundStyle(palette.secondary)
-                        }.buttonStyle(PressScale()).padding(.horizontal, 14).padding(.vertical, 8)
-                    }
-                    ForEach(model.folders) { folder in
-                        navigationRow(folder.name, symbol: "folder", scope: .folder(folder.id))
-                            .contextMenu {
-                                Button { renamingFolder = folder; folderName = folder.name } label: {
-                                    Label("Rename…", systemImage: "pencil")
-                                }
-                                Button(role: .destructive) { deletingFolder = folder } label: {
-                                    Label("Delete Folder…", systemImage: "folder.badge.minus")
-                                }
-                            }
-                            .dropDestination(for: URL.self) { urls, _ in
-                                guard !model.isImporting, !urls.isEmpty else { return false }
-                                Task { await model.importURLs(urls, into: folder.id) }
-                                return true
-                            }
-                    }
-                    if !model.tags.isEmpty {
-                        EyebrowLabel("TAGS").padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
-                        ForEach(model.tags, id: \.self) { tag in
-                            navigationRow(tag, symbol: "number", scope: .tag(tag))
-                        }
-                    }
-                }.padding(.horizontal, 12)
+                sidebarSections
             }.scrollIndicators(.hidden)
             navigationRow("Trash", symbol: "trash", scope: .trash).padding(.horizontal, 12).padding(.bottom, 14)
             Rectangle().fill(palette.line).frame(height: 1)
@@ -396,6 +436,62 @@ struct LibraryView: View {
         .padding(.horizontal, 28).padding(.top, 46).padding(.bottom, 23)
     }
 
+    private struct ActiveChip: Identifiable {
+        let id: String
+        let label: String
+        let symbol: String?
+        let swatch: Color?
+        let clear: () -> Void
+    }
+
+    private var activeFilterChips: [ActiveChip] {
+        var chips: [ActiveChip] = []
+        if case .tag(let tag) = model.scope {
+            chips.append(ActiveChip(id: "tag", label: tag, symbol: "tag", swatch: nil) { model.navigate(.all) })
+        }
+        if let hex = model.colorFilterHex {
+            chips.append(ActiveChip(id: "color", label: hex, symbol: nil, swatch: Color(hex: hex)) { model.clearColorFilter() })
+        }
+        if model.colorFilterGrayscale {
+            chips.append(ActiveChip(id: "gray", label: "Grayscale", symbol: "circle.lefthalf.filled", swatch: nil) { model.clearColorFilter() })
+        }
+        if let kind = model.kind {
+            chips.append(ActiveChip(id: "kind", label: kind == .image ? "Images" : kind.label + "s", symbol: kind.symbol, swatch: nil) { model.kind = nil })
+        }
+        return chips
+    }
+
+    private var filterChipsRow: some View {
+        HStack(spacing: 6) {
+            ForEach(activeFilterChips) { chip in
+                filterChip(chip)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 25).padding(.top, 12).padding(.bottom, 2)
+        .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
+    }
+
+    private func filterChip(_ chip: ActiveChip) -> some View {
+        HStack(spacing: 6) {
+            if let swatch = chip.swatch {
+                Circle().fill(swatch).frame(width: 9, height: 9).overlay(Circle().stroke(palette.line))
+            } else if let symbol = chip.symbol {
+                Image(systemName: symbol).font(.system(size: 9))
+            }
+            Text(chip.label).font(.system(size: 10)).lineLimit(1)
+            Button { chip.clear() } label: {
+                Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
+            }
+            .buttonStyle(PressScale()).foregroundStyle(palette.secondary)
+            .frame(width: 14, height: 14).contentShape(Rectangle())
+            .accessibilityLabel("Clear \(chip.label) filter")
+        }
+        .padding(.horizontal, 9).padding(.vertical, 4)
+        .background(palette.selected.opacity(0.6), in: Capsule())
+        .foregroundStyle(palette.ink)
+    }
+
     private var filters: some View {
         HStack(spacing: 4) {
             ColorFilterChip(model: model).padding(.trailing, 4)
@@ -453,6 +549,38 @@ struct LibraryView: View {
         }
     }
 
+    private var normalizedMarquee: CGRect? {
+        guard let start = marqueeStart else { return nil }
+        return CGRect(x: min(start.x, marqueeCurrent.x), y: min(start.y, marqueeCurrent.y),
+            width: abs(marqueeCurrent.x - start.x), height: abs(marqueeCurrent.y - start.y))
+    }
+
+    private var marqueeOverlay: some View {
+        Group {
+            if let rect = normalizedMarquee {
+                Rectangle()
+                    .fill(palette.accent.opacity(0.10))
+                    .overlay(Rectangle().stroke(palette.accent.opacity(0.45), lineWidth: 1))
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var marqueeGesture: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                if marqueeStart == nil {
+                    marqueeStart = value.startLocation
+                    marqueeAdditive = NSEvent.modifierFlags.contains(.command)
+                    model.selectedIDs = marqueeAdditive ? model.selectedIDs : []
+                }
+                marqueeCurrent = value.location
+            }
+            .onEnded { _ in marqueeStart = nil }
+    }
+
     private var grid: some View {
         ZStack {
             if model.isLoading { ProgressView("Opening library…") }
@@ -462,7 +590,12 @@ struct LibraryView: View {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
                         ForEach(model.visibleAssets) { asset in
-                            AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query)
+                            AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query,
+                                marquee: normalizedMarquee,
+                                onMarquee: { id, inside in
+                                    if inside { model.selectedIDs.insert(id) }
+                                    else if !marqueeAdditive { model.selectedIDs.remove(id) }
+                                })
                                 .contentShape(Rectangle())
                                 .contextMenu {
                                     Button { model.preview(asset) } label: { Label("Quick Look", systemImage: "eye") }
@@ -483,7 +616,9 @@ struct LibraryView: View {
                                 }
                                 .onTapGesture(count: 2) { model.selectedIDs = [asset.id]; model.preview(asset) }
                                 .onTapGesture { model.select(asset); gridFocused = true }
-                                .draggable(model.repository.fileURL(for: asset))
+                                .onDrag {
+                                    AssetDragging.provider(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id])
+                                }
                                 .contextMenu { assetMenu(asset) }
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("\(asset.name), \(asset.kind.label)\(model.selectedIDs.contains(asset.id) ? ", selected" : "")")
@@ -501,6 +636,9 @@ struct LibraryView: View {
                 .onKeyPress(.rightArrow) { moveSelection(1); return .handled }
                 .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
                 .overlay(alignment: .trailing) { indexScrubber(proxy) }
+                .overlay(alignment: .topLeading) { marqueeOverlay }
+                .coordinateSpace(name: "gridArea")
+                .gesture(marqueeGesture)
                 }
             }
             if isDropTarget {
@@ -792,9 +930,17 @@ struct AssetCard: View {
     let selected: Bool
     let thumbnailRevision: Int
     var query = ""
+    var marquee: CGRect? = nil
+    var onMarquee: ((UUID, Bool) -> Void)? = nil
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
+    @State private var cardFrame: CGRect = .zero
+
+    private var insideMarquee: Bool {
+        guard let marquee else { return false }
+        return marquee.intersects(cardFrame)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -809,6 +955,7 @@ struct AssetCard: View {
                 }
                 if asset.isFavorite {
                     Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(palette.accent)
+                        .symbolEffect(.bounce, value: asset.isFavorite)
                         .padding(6).background(palette.canvas, in: Circle()).padding(8)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 }
@@ -831,6 +978,14 @@ struct AssetCard: View {
         .animation(reduceMotion ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
         .animation(reduceMotion ? nil : (isHovered ? .easeOut(duration: 0.16) : .easeOut(duration: 0.1)), value: isHovered)
         .onHover { isHovered = $0 }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named("gridArea"))
+        } action: { frame in
+            cardFrame = frame
+        }
+        .onChange(of: insideMarquee) { _, inside in
+            onMarquee?(asset.id, inside)
+        }
     }
 
     /// Search matches highlighted in the accent color, per word, so the grid

@@ -348,6 +348,31 @@ final class LibraryModel {
         }
     }
 
+    /// Files dragged assets into a folder (skipping existing members).
+    func fileAssets(_ ids: [UUID], into folderID: UUID) {
+        var count = 0
+        for id in ids {
+            guard let asset = assets.first(where: { $0.id == id }), !asset.folderIDs.contains(folderID) else { continue }
+            mutate(id) { $0.folderIDs.insert(folderID) }
+            count += 1
+        }
+        guard count > 0 else { return }
+        let name = folders.first(where: { $0.id == folderID })?.name ?? "folder"
+        showToast("Added \(count) \(count == 1 ? "asset" : "assets") to \(name)")
+    }
+
+    /// Applies a tag to dragged assets that don't carry it yet.
+    func tagAssets(_ ids: [UUID], with tag: String) {
+        var count = 0
+        for id in ids {
+            guard let asset = assets.first(where: { $0.id == id }), !asset.tags.contains(tag) else { continue }
+            mutate(id) { $0.tags.append(tag) }
+            count += 1
+        }
+        guard count > 0 else { return }
+        showToast("Tagged \(count) \(count == 1 ? "asset" : "assets") “\(tag)”")
+    }
+
     func trashSelected() {
         let ids = Array(selectedIDs)
         for id in ids { mutate(id) { $0.isTrashed = true } }
