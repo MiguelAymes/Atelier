@@ -177,7 +177,7 @@ struct LibraryView: View {
         .overlay { floatingOverlays }
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
-                ToastView(toast: toast) { model.toast = nil }
+                ToastView(toast: toast, palette: palette) { model.toast = nil }
                     .transition(.asymmetric(
                         insertion: .move(edge: .bottom).combined(with: .opacity),
                         removal: .opacity))
@@ -613,7 +613,7 @@ struct LibraryView: View {
         ZStack {
             Rectangle().fill(.black.opacity(0.3)).ignoresSafeArea()
                 .onTapGesture { model.presentCommandPalette = false }
-            CommandPalette(model: model)
+            CommandPalette(model: model, palette: palette)
                 .padding(.top, 90)
                 .transition(.scale(scale: 0.97).combined(with: .opacity))
         }
@@ -781,7 +781,7 @@ struct AssetCard: View {
         }
         .padding(7)
         .background(selected ? palette.selected.opacity(0.5) : isHovered ? palette.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? palette.accent.opacity(0.75) : .clear, lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? palette.accent.opacity(0.75) : palette.line, lineWidth: selected ? 1.5 : 1))
         .animation(reduceMotion ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
         .animation(reduceMotion ? nil : (isHovered ? .easeOut(duration: 0.16) : .easeOut(duration: 0.1)), value: isHovered)
         .onHover { isHovered = $0 }
