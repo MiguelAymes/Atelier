@@ -179,6 +179,8 @@ struct LibraryView: View {
     @Namespace private var previewZoom
     @State private var hoveredScope: LibraryScope?
     @State private var marquee = MarqueeGestureState()
+    @State private var scrollPosition = ScrollPosition()
+    @State private var autoscrollTask: Task<Void, Never>? = nil
     @State private var cardFrames: [UUID: CGRect] = [:]
 
     /// Reading `model.appearance` here makes the whole window re-render the
@@ -570,13 +572,13 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func indexScrubber(_ proxy: ScrollViewProxy) -> some View {
+    private func indexScrubber() -> some View {
         let letters = indexLetters
         if !letters.isEmpty {
             VStack(spacing: 1) {
                 ForEach(letters, id: \.letter) { entry in
                     Button(entry.letter) {
-                        withAnimation { proxy.scrollTo(entry.id, anchor: .top) }
+                        withAnimation { scrollPosition.scrollTo(id: entry.id, anchor: .top) }
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 8, weight: .medium, design: .monospaced))
@@ -609,16 +611,18 @@ struct LibraryView: View {
     private var marqueeGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
+                marquee.pointerViewportY = value.location.y
                 if marquee.start == nil {
                     // Only begin on empty space: a start inside any card
                     // belongs to that card's own drag (filing, export).
-                    guard GridGeometry.startsOnEmptySpace(value.startLocation, frames: cardFrames) else { return }
-                    marquee.start = value.startLocation
+                    let contentStart = CGPoint(x: value.startLocation.x, y: value.startLocation.y + marquee.scrollOffset)
+                    guard GridGeometry.startsOnEmptySpace(contentStart, frames: cardFrames) else { return }
+                    marquee.start = contentStart
                     marquee.additive = NSEvent.modifierFlags.contains(.command)
                     if !marquee.additive { model.selectedIDs = [] }
                 }
                 guard marquee.start != nil else { return }
-                marquee.current = value.location
+                marquee.current = CGPoint(x: value.location.x, y: value.location.y + marquee.scrollOffset)
                 // Publishing a fresh Set re-renders the whole window, so a
                 // fast sweep cost one window rebuild per card crossing —
                 // the drag "thought" every time a new card joined. Publish
@@ -632,19 +636,50 @@ struct LibraryView: View {
                         model.selectedIDs = selection
                     }
                 }
+                updateMarqueeAutoscroll()
             }
             .onEnded { value in
                 guard marquee.start != nil else { return }
                 // Apply before tearing down: marqueeSelection is empty once
                 // the start point is gone, so clearing first wiped the
                 // selection on every mouse-up.
-                marquee.current = value.location
+                marquee.current = CGPoint(x: value.location.x, y: value.location.y + marquee.scrollOffset)
                 let selection = marqueeSelection
                 if selection != model.selectedIDs { model.selectedIDs = selection }
+                autoscrollTask?.cancel()
+                autoscrollTask = nil
                 marquee.start = nil
                 marquee.current = .zero
                 marquee.additive = false
             }
+    }
+
+    /// Dragging into the top/bottom edge band scrolls the grid under the
+    /// marquee, extending the selection past the visible cards. Speed ramps
+    /// with how deep the pointer sits in the band.
+    private func updateMarqueeAutoscroll() {
+        let edge: CGFloat = 56
+        guard marquee.start != nil, marquee.viewportHeight > 0 else { return }
+        let y = marquee.pointerViewportY
+        guard y < edge || y > marquee.viewportHeight - edge else { return }
+        guard autoscrollTask == nil else { return }
+        autoscrollTask = Task { @MainActor in
+            while !Task.isCancelled, marquee.start != nil {
+                let y = marquee.pointerViewportY
+                let direction: CGFloat = y > marquee.viewportHeight - edge ? 1 : (y < edge ? -1 : 0)
+                guard direction != 0 else { break }
+                let penetration = min(1, direction > 0 ? (marquee.viewportHeight - y) / edge : y / edge)
+                let step = direction * (10 + 34 * penetration)
+                let newOffset = marquee.scrollOffset + step
+                scrollPosition.scrollTo(point: CGPoint(x: 0, y: newOffset))
+                marquee.scrollOffset = newOffset
+                marquee.current = CGPoint(x: marquee.current.x, y: marquee.current.y + step)
+                let selection = marqueeSelection
+                if selection != model.selectedIDs { model.selectedIDs = selection }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            autoscrollTask = nil
+        }
     }
 
     private var grid: some View {
@@ -671,8 +706,7 @@ struct LibraryView: View {
     }
 
     private var gridScroll: some View {
-        ScrollViewReader { proxy in
-                ScrollView {
+        ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
                         ForEach(model.visibleAssets) { asset in
                             AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query,
@@ -719,6 +753,7 @@ struct LibraryView: View {
                         }
                     }
                     .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 28)
+                    .coordinateSpace(name: "gridContent")
                     .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.1), value: model.visibleAssets.count)
                 }
                 .focusable().focused($gridFocused).focusEffectDisabled()
@@ -738,14 +773,23 @@ struct LibraryView: View {
                 .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
                 .onKeyPress(.downArrow) { moveSelectionVertical(down: true); return .handled }
                 .onKeyPress(.upArrow) { moveSelectionVertical(down: false); return .handled }
-                .overlay(alignment: .trailing) { indexScrubber(proxy) }
+                .overlay(alignment: .trailing) { indexScrubber() }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
-                .coordinateSpace(name: "gridArea")
+                .scrollPosition($scrollPosition)
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    geo.contentOffset.y
+                } action: { _, new in
+                    if marquee.scrollOffset != new { marquee.scrollOffset = new }
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    geo.containerSize.height
+                } action: { _, new in
+                    marquee.viewportHeight = new
+                }
                 .simultaneousGesture(marqueeGesture)
                 // Clicking empty grid space (cards claim their own taps)
                 // dismisses the selection.
                 .onTapGesture { if !model.selectedIDs.isEmpty { model.selectedIDs = [] } }
-        }
         .id(model.scope)
         .transition(.opacity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1081,10 +1125,15 @@ struct LibraryView: View {
 /// re-evaluated the entire window — sidebar, toolbar, every card — on each
 /// mouse move, which made the rubber band lag the cursor.
 final class MarqueeGestureState: ObservableObject {
+    // Rect corners in scroll-CONTENT coordinates, so the selection stays
+    // pinned to what it covered while the view auto-scrolls underneath.
     @Published var start: CGPoint?
     @Published var current: CGPoint = .zero
+    @Published var scrollOffset: CGFloat = 0
     var additive = false
     var lastPublish: TimeInterval = 0
+    var pointerViewportY: CGFloat = 0
+    var viewportHeight: CGFloat = 0
 
     var normalizedRect: CGRect? {
         guard let start else { return nil }
@@ -1105,7 +1154,7 @@ private struct MarqueeOverlayRect: View {
                 .fill(accent.opacity(0.10))
                 .overlay(Rectangle().stroke(accent.opacity(0.45), lineWidth: 1))
                 .frame(width: rect.width, height: rect.height)
-                .position(x: rect.midX, y: rect.midY)
+                .position(x: rect.midX, y: rect.midY - marquee.scrollOffset)
                 .allowsHitTesting(false)
         }
     }
@@ -1139,9 +1188,11 @@ struct AssetCard: View {
                 }
                 Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(palette.accent)
                     .symbolEffect(.bounce, value: asset.isFavorite)
-                    .opacity(asset.isFavorite ? 1 : 0)
                     .padding(6).background(palette.canvas, in: Circle()).padding(8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    // Fade the whole badge (disc included) — the disc used to
+                    // keep rendering as an empty circle on unfavorited cards.
+                    .opacity(asset.isFavorite ? 1 : 0)
             }
             HStack(spacing: 6) {
                 Text(highlightedName(asset.name)).font(.system(size: 11, weight: .medium)).lineLimit(1)
@@ -1162,9 +1213,10 @@ struct AssetCard: View {
         .animation(reduceMotion || marqueeActive ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
         .animation(reduceMotion ? nil : (isHovered ? .easeOut(duration: 0.16) : .easeOut(duration: 0.1)), value: isHovered)
         .onHover { isHovered = $0 }
-        // Frame reported to the marquee cache; fires on layout changes only.
+        // Frame reported to the marquee cache, in scroll-content coordinates
+        // (stable while the grid scrolls under a drag); fires on layout changes only.
         .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .named("gridArea"))
+            proxy.frame(in: .named("gridContent"))
         } action: { frame in
             onCardFrame?(frame)
         }
