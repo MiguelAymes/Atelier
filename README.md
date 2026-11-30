@@ -4,14 +4,14 @@ A native macOS reference library inspired by Eagle's collect, organize, and brow
 
 ## Open the app
 
-Open `dist/Atelier.app`. The current build targets Apple Silicon, macOS 14 or newer.
+Open `dist/Atelier.app`. The current build targets Apple Silicon, macOS 15 or newer.
 
 ## Included in v0.3.0
 
 - Import files or entire folders through the import panel or Finder drag and drop. Hidden files, symlinks, and package descendants are skipped on directory scans. Directory structure is flattened on import.
-- Image thumbnails and dimensions, including WebP and GIF. GIFs animate within a fixed aspect-fit thumbnail while hovered, even as the pointer moves; GIF and WebP also open in an in-app preview. Video imports generate a still poster. Resting over a playable video thumbnail starts muted, looping playback after a short delay; movement returns to the poster until the pointer rests again. MP4, MOV, and M4V use an AppKit player, while WebM uses WebKit. Other video containers open in an installed external player. Audio, fonts, and other documents retain type cards and use macOS Quick Look.
-- Adjustable grid, sorting by name, date or size, and search across names, labels, descriptions, categories, recognized text, and notes. Filters for images, videos, audio, fonts and documents.
-- Multiple folder memberships, comma-separated tags, notes, and favorites. Edits save automatically. The stored rating field is kept for library compatibility but no longer has UI.
+- Image thumbnails and dimensions, including WebP and GIF. GIFs animate within a fixed aspect-fit thumbnail while hovered, even as the pointer moves; GIF and WebP also open in an in-app preview. Video imports generate a still poster. Resting over a playable video thumbnail starts muted, looping playback after a short delay; movement returns to the poster until the pointer rests again. MP4, MOV, and M4V use an AppKit player, while WebM uses WebKit; other video containers open in an installed external player. Both in-app preview sheets can be dragged downward to dismiss — a flick commits, a short drag springs back. Audio, fonts, and other documents retain type cards and use macOS Quick Look.
+- Adjustable grid with three densities (compact, regular, large) sharing the filter row's tracking pill, sorting by name, date or size, and search across names, labels, descriptions, categories, recognized text, and notes. Search matches highlight in the accent color on card titles. Filters for images, videos, audio, fonts and documents.
+- Multiple folder memberships, token-field tags (type and press Return, comma commits mid-word, ✕ removes, click filters), notes, and favorites. Edits save automatically. The stored rating field is kept for library compatibility but no longer has UI.
 - Recent, untagged and favorite collections. Recoverable Trash; originals remain in managed storage until restored. This version has no permanent delete action.
 - Visible **Select all**, **Select all images**, **Deselect**, and **Move selected to Trash** controls. Selection applies to the current collection, search, and type filters. Trash offers the same bulk selection with **Restore selected**.
 - Command-click and Shift-click selection, batch folder assignment and trash/restore.

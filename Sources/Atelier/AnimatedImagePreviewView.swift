@@ -15,6 +15,7 @@ struct AnimatedImagePreviewView: View {
             }.padding(16)
             AnimatedImageWebView(url: url).frame(minWidth: 720, minHeight: 440)
         }
+        .dragToDismiss()
     }
 }
 

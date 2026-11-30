@@ -28,6 +28,7 @@ struct VideoPreviewView: View {
                 else { NativeVideoPlayer(player: player) }
             }.frame(minWidth: 720, minHeight: 440)
         }
+        .dragToDismiss()
         .onAppear { if url.pathExtension.lowercased() != "webm" { player.play() } }
         .onDisappear { player.pause() }
     }
