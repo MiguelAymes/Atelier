@@ -4,18 +4,18 @@ import WebKit
 struct AnimatedImagePreviewView: View {
     let url: URL
     let title: String
-    @Environment(\.dismiss) private var dismiss
+    var onClose: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(title).font(.headline).lineLimit(1)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { onClose() }.keyboardShortcut(.cancelAction)
             }.padding(16)
             AnimatedImageWebView(url: url).frame(minWidth: 720, minHeight: 440)
         }
-        .dragToDismiss()
+        .dragToDismiss(onClose)
     }
 }
 

@@ -71,6 +71,14 @@ public actor LibraryRepository {
         return folder
     }
 
+    public func updateFolder(_ folder: AssetFolder) throws {
+        try database.execute("UPDATE folders SET name = ? WHERE id = ?", values: [folder.name, folder.id.uuidString])
+    }
+
+    public func deleteFolder(id: UUID) throws {
+        try database.execute("DELETE FROM folders WHERE id = ?", values: [id.uuidString])
+    }
+
     public func importFile(_ source: URL, folderID: UUID? = nil) throws -> ImportOutcome {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }

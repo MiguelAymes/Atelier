@@ -38,6 +38,7 @@ final class LibraryModel {
     var previewAnimatedAsset: Asset?
     var presentNewFolder = false
     var presentAutomationSettings = false
+    var presentCommandPalette = false
     var toast: ToastMessage?
     private var toastDismissTask: Task<Void, Never>?
     var automationSettings = AutomationSettings()
@@ -375,6 +376,37 @@ final class LibraryModel {
             guard !Task.isCancelled, let self, self.toast?.id == id else { return }
             self.toast = nil
         }
+    }
+
+    /// Applies and persists a color scheme by name, for the command palette.
+    func applyTheme(_ name: String) {
+        var settings = automationSettings
+        settings.colorSchemeName = name
+        Task { await saveSettings(settings) }
+    }
+
+    func renameFolder(_ folder: AssetFolder, to name: String) async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var updated = folder
+        updated.name = trimmed
+        do {
+            try await repository.updateFolder(updated)
+            if let index = folders.firstIndex(where: { $0.id == folder.id }) { folders[index] = updated }
+            folders.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func deleteFolder(_ folder: AssetFolder) async {
+        let members = assets.filter { $0.folderIDs.contains(folder.id) }
+        do {
+            for asset in members { mutate(asset.id) { $0.folderIDs.remove(folder.id) } }
+            try await repository.deleteFolder(id: folder.id)
+            folders.removeAll { $0.id == folder.id }
+            if case .folder(let id) = scope, id == folder.id { navigate(.all) }
+            showToast(members.isEmpty ? "Deleted folder “\(folder.name)”"
+                : "Deleted folder “\(folder.name)” · \(members.count) \(members.count == 1 ? "asset" : "assets") left it")
+        } catch { errorMessage = error.localizedDescription }
     }
 
     func createFolder(_ name: String) async {
