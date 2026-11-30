@@ -5,11 +5,12 @@ struct AnimatedImagePreviewView: View {
     let url: URL
     let title: String
     var onClose: () -> Void
+    @Environment(\.palette) private var palette
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(title).font(.headline).lineLimit(1)
+                Text(title).font(.headline).foregroundStyle(palette.ink).lineLimit(1)
                 Spacer()
                 Button("Done") { onClose() }.keyboardShortcut(.cancelAction)
             }.padding(16)

@@ -7,6 +7,7 @@ struct VideoPreviewView: View {
     let url: URL
     let title: String
     var onClose: () -> Void
+    @Environment(\.palette) private var palette
     @State private var player: AVPlayer
 
     init(url: URL, title: String, onClose: @escaping () -> Void) {
@@ -19,7 +20,7 @@ struct VideoPreviewView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(title).font(.headline).lineLimit(1)
+                Text(title).font(.headline).foregroundStyle(palette.ink).lineLimit(1)
                 Spacer()
                 Button("Open in player") { NSWorkspace.shared.open(url) }
                 Button("Done") { onClose() }.keyboardShortcut(.cancelAction)

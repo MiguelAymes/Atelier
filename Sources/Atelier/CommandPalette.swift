@@ -60,6 +60,7 @@ struct CommandPalette: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 13)).foregroundStyle(palette.secondary)
                 TextField("Search commands, categories, folders, tags…", text: $query)
                     .textFieldStyle(.plain).font(.system(size: 14))
+                    .foregroundStyle(palette.ink)
                     .focused($fieldFocused)
                     .onSubmit { run(matches.indices.contains(selection) ? matches[selection] : matches.first) }
                 Text("esc").font(.system(size: 9, design: .monospaced)).foregroundStyle(palette.secondary)
@@ -98,7 +99,7 @@ struct CommandPalette: View {
         HStack(spacing: 11) {
             Image(systemName: command.symbol).font(.system(size: 12)).frame(width: 16)
                 .foregroundStyle(palette.secondary)
-            Text(command.title).font(.system(size: 12)).lineLimit(1)
+            Text(command.title).font(.system(size: 12)).foregroundStyle(palette.ink).lineLimit(1)
             Spacer()
             Text(command.subtitle).font(.system(size: 9)).foregroundStyle(palette.secondary)
         }
