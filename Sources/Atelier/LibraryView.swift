@@ -374,7 +374,10 @@ struct LibraryView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 11) {
-                Image(systemName: "square.stack.3d.up.fill").font(.system(size: 25, weight: .medium)).foregroundStyle(palette.accent)
+                Image(nsImage: Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+                    .flatMap(NSImage.init(contentsOf:)) ?? NSImage())
+                    .resizable().interpolation(.high).frame(width: 34, height: 34)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Atelier").font(.system(size: 24, weight: .medium, design: .serif)).tracking(-0.8)
                     Text("A place for ideas").font(.system(size: 11)).foregroundStyle(palette.secondary)
@@ -631,10 +634,16 @@ struct LibraryView: View {
                 marqueeCurrent = value.location
                 model.selectedIDs = marqueeSelection
             }
-            .onEnded { _ in
+            .onEnded { value in
                 guard marqueeStart != nil else { return }
-                marqueeStart = nil
+                // Apply before tearing down: marqueeSelection is empty once
+                // marqueeStart is nil, so clearing first wiped the selection
+                // on every mouse-up.
+                marqueeCurrent = value.location
                 model.selectedIDs = marqueeSelection
+                marqueeStart = nil
+                marqueeCurrent = .zero
+                marqueeAdditive = false
             }
     }
 
