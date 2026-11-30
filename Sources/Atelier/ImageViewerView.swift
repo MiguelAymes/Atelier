@@ -43,9 +43,12 @@ struct ZoomableImage: View {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(width: geo.size.width * scale, height: geo.size.height * scale)
+            .frame(width: geo.size.width, height: geo.size.height)
+            // scaleEffect is center-anchored, so pinching zooms at the
+            // middle of the view instead of growing from a corner.
+            .scaleEffect(scale)
             .offset(x: steadyOffset.width + dragOffset.width, y: steadyOffset.height + dragOffset.height)
-            .clipShape(Rectangle())
+            .clipped()
             .contentShape(Rectangle())
             .gesture(
                 MagnificationGesture()

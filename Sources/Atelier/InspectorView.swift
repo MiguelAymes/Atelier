@@ -139,6 +139,7 @@ struct AssetInspector: View {
                         Spacer()
                         Button { model.mutate(asset.id) { $0.isFavorite.toggle() } } label: {
                             Image(systemName: asset.isFavorite ? "heart.fill" : "heart").font(.system(size: 15))
+                                .symbolEffect(.bounce, value: asset.isFavorite)
                         }.buttonStyle(PressScale()).foregroundStyle(palette.accent)
                             .help(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites")
                             .accessibilityLabel(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites")
