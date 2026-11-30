@@ -18,7 +18,8 @@ public actor LibraryRepository {
     }
 
     public nonisolated func fileURL(for asset: Asset) -> URL {
-        root.appendingPathComponent("Originals").appendingPathComponent(asset.storedName)
+        if let path = asset.originalPath { return URL(fileURLWithPath: path) }
+        return root.appendingPathComponent("Originals").appendingPathComponent(asset.storedName)
     }
 
     public nonisolated func thumbnailURL(for asset: Asset) -> URL {
@@ -89,12 +90,19 @@ public actor LibraryRepository {
             guard let payload = rows.first?.first else { continue }
             let asset = try decoder.decode(Asset.self, from: Data(payload.utf8))
             try database.execute("DELETE FROM assets WHERE id = ?", values: [id.uuidString])
-            try? FileManager.default.removeItem(at: fileURL(for: asset))
             try? FileManager.default.removeItem(at: thumbnailURL(for: asset))
+            if asset.originalPath != nil {
+                // Referenced file: the library entry and thumbnail go, the
+                // file itself stays exactly where it is.
+                continue
+            }
+            // Managed copy: move it to the macOS Trash rather than erase, so
+            // a mistaken purge is recoverable from Finder.
+            try? FileManager.default.trashItem(at: fileURL(for: asset), resultingItemURL: nil)
         }
     }
 
-    public func importFile(_ source: URL, folderID: UUID? = nil) throws -> ImportOutcome {
+    public func importFile(_ source: URL, folderID: UUID? = nil, reference: Bool = false) throws -> ImportOutcome {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
@@ -102,7 +110,20 @@ public actor LibraryRepository {
 
         let digest = try hash(source)
         if let row = try database.rows("SELECT payload FROM assets WHERE digest = ?", values: [digest]).first {
-            let existing = try decoder.decode(Asset.self, from: Data(row[0].utf8))
+            var existing = try decoder.decode(Asset.self, from: Data(row[0].utf8))
+            if existing.originalPath != nil {
+                // Referenced asset: the source is never copied. Re-importing
+                // the same digest re-links the entry when its recorded file
+                // went missing; otherwise it is simply a duplicate.
+                if !FileManager.default.fileExists(atPath: existing.originalPath!) {
+                    existing.originalPath = source.path
+                    try update(existing)
+                    _ = repairThumbnail(for: existing)
+                    return .repaired(existing)
+                }
+                _ = repairThumbnail(for: existing)
+                return .duplicate(existing)
+            }
             let stored = fileURL(for: existing)
             var recoveredOriginal = false
             if !FileManager.default.fileExists(atPath: stored.path) {
@@ -137,22 +158,29 @@ public actor LibraryRepository {
         else { kind = .document }
 
         do {
-            try FileManager.default.copyItem(at: source, to: destination)
-            // Hash the stored copy too: a source modified during import must not be indexed under the wrong digest.
-            guard try hash(destination) == digest else { throw LibraryError.invalidFile(source.lastPathComponent) }
+            var stored: URL? = nil
+            if !reference {
+                try FileManager.default.copyItem(at: source, to: destination)
+                // Hash the stored copy too: a source modified during import must not be indexed under the wrong digest.
+                guard try hash(destination) == digest else { throw LibraryError.invalidFile(source.lastPathComponent) }
+                stored = destination
+            }
+            // In reference mode the file stays where it is; only the thumbnail is written.
+            let mediaSource = stored ?? source
             var width: Int?
             var height: Int?
             var colorHexes: [String]? = nil
             if kind == .image {
-                (width, height, colorHexes) = MediaThumbnail.image(source: destination, destination: thumbnail)
+                (width, height, colorHexes) = MediaThumbnail.image(source: mediaSource, destination: thumbnail)
             } else if kind == .video {
-                (width, height) = MediaThumbnail.video(source: destination, destination: thumbnail)
+                (width, height) = MediaThumbnail.video(source: mediaSource, destination: thumbnail)
             }
             let asset = Asset(id: id, name: source.deletingPathExtension().lastPathComponent,
                 originalName: source.lastPathComponent, storedName: storedName, kind: kind,
                 byteCount: Int64(values.fileSize ?? 0), width: width, height: height, added: Date(),
                 tags: [], notes: "", rating: 0, isFavorite: false, isTrashed: false,
-                folderIDs: folderID.map { [$0] } ?? [], digest: digest, colorHexes: colorHexes)
+                folderIDs: folderID.map { [$0] } ?? [], digest: digest, colorHexes: colorHexes,
+                originalPath: reference ? source.path : nil)
             try database.execute("INSERT INTO assets (id, digest, added, payload) VALUES (?, ?, ?, ?)",
                 values: [id.uuidString, digest, String(asset.added.timeIntervalSince1970), try payload(asset)])
             return .imported(asset)

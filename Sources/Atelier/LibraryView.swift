@@ -271,14 +271,18 @@ struct LibraryView: View {
             }
             Button("Cancel", role: .cancel) { purgeRequest = nil }
         } message: {
-            switch purgeRequest {
-            case .emptyTrash:
-                Text("Everything in the Trash (\(model.count(for: .trash)) assets) will be removed from disk, including the original files. This cannot be undone.")
-            case .selection:
-                Text("\(model.selectedIDs.count) \(model.selectedIDs.count == 1 ? "asset" : "assets") will be removed from disk, including the original files. This cannot be undone.")
-            case nil:
-                Text("")
-            }
+            let ids: [UUID] = {
+                switch purgeRequest {
+                case .emptyTrash: return model.assets.filter(\.isTrashed).map(\.id)
+                case .selection: return Array(model.selectedIDs)
+                case nil: return []
+                }
+            }()
+            let referenced = model.assets.filter { ids.contains($0.id) && $0.originalPath != nil }.count
+            let managed = ids.count - referenced
+            Text("\(ids.count) \(ids.count == 1 ? "entry" : "entries") will be removed from the library, along with their thumbnails. "
+                + (referenced > 0 ? "\(referenced) referenced \(referenced == 1 ? "file stays" : "files stay") untouched on disk. " : "")
+                + (managed > 0 ? "\(managed) library \(managed == 1 ? "copy moves" : "copies move") to the Finder Trash, so a mistake is recoverable there. " : ""))
         }
         .sheet(isPresented: $model.presentNewFolder) {
             VStack(alignment: .leading, spacing: 20) {

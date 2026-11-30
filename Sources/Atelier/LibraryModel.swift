@@ -266,7 +266,7 @@ final class LibraryModel {
         for (index, url) in files.enumerated() {
             status = "Importing \(index + 1) of \(files.count) · \(url.lastPathComponent)"
             do {
-                switch try await repository.importFile(url, folderID: folderID) {
+                switch try await repository.importFile(url, folderID: folderID, reference: automationSettings.referencesOnImport) {
                 case .imported(let asset):
                     withAnimation(.spring(duration: 0.35, bounce: 0.12)) {
                         assets.insert(asset, at: 0)

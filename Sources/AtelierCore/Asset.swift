@@ -38,6 +38,10 @@ public struct Asset: Codable, Identifiable, Hashable, Sendable {
     public var colorHexes: [String]? = nil
     public var analysis: AssetAnalysis? = nil
     public var analysisError: String? = nil
+    /// Set when the library references the file where it lives instead of
+    /// keeping a managed copy: fileURL resolves here, nothing was duplicated,
+    /// and permanent deletion leaves the file untouched. nil = managed copy.
+    public var originalPath: String? = nil
 
     public var fileExtension: String { (originalName as NSString).pathExtension.uppercased() }
     public var sizeLabel: String { ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file) }

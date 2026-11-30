@@ -23,6 +23,11 @@ public struct AutomationSettings: Codable, Equatable, Sendable {
     public var customInstructions = "Describe the subject, visual style, colors, and composition. Use concise English labels useful for a creative reference library."
     /// Optional to preserve decoding of libraries created before naming suggestions existed.
     public var namingInstructions: String? = nil
+    /// Optional to preserve decoding of libraries created before referenced
+    /// imports existed. nil and false both mean imports reference files in
+    /// place (nothing duplicated); true copies files into the library.
+    public var copyImports: Bool? = nil
+    public var referencesOnImport: Bool { !(copyImports ?? false) }
     public var categories = Self.defaultCategories
     public var categoryOrder: [String]? = nil
     public var colorSchemeName: String? = nil

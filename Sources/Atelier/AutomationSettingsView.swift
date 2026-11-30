@@ -86,6 +86,12 @@ struct AutomationSettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Toggle("Automatically organize new imports", isOn: $draft.automaticOnImport)
+                    Toggle("Copy imported files into the library", isOn: Binding(
+                        get: { draft.copyImports ?? false },
+                        set: { draft.copyImports = $0 }
+                    ))
+                    Text("Off: imports reference the files where they are — nothing is duplicated, and deleting an asset never touches the original. On: files are copied into the library folder, so it stays self-contained.")
+                        .font(.system(size: 10)).foregroundStyle(palette.secondary).fixedSize(horizontal: false, vertical: true)
                     Picker("AI provider", selection: $draft.engine) {
                         ForEach(AnalysisEngine.allCases, id: \.self) { Text($0.title).tag($0) }
                     }

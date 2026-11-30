@@ -244,6 +244,11 @@ struct AssetInspector: View {
                     property("Format", value: asset.fileExtension)
                     if let width = asset.width, let height = asset.height { property("Dimensions", value: "\(width) × \(height)") }
                     property("Size", value: asset.sizeLabel)
+                    if let path = asset.originalPath {
+                        property("Storage", value: FileManager.default.fileExists(atPath: path) ? "Referenced" : "Referenced · missing")
+                    } else {
+                        property("Storage", value: "Library copy")
+                    }
                     property("Added", value: asset.added.formatted(.relative(presentation: .named)))
                     Text(asset.originalName).font(.system(size: 9, design: .monospaced)).foregroundStyle(palette.secondary)
                         .textSelection(.enabled).lineLimit(3)
