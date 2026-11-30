@@ -614,6 +614,9 @@ struct LibraryView: View {
     /// During the drag only the overlay hears about it — the model is
     /// published exactly once, on release.
     private func applyMarqueeSelection(final: Bool) {
+        // Snapshot before pruning, so shrink-only ticks (filter removed, band
+        // added nothing) still count as a change and redraw the overlay.
+        let before = marquee.accumulated
         let scrolled = marquee.scrollOffset != marquee.lastOffset
         marquee.lastOffset = marquee.scrollOffset
         if !scrolled, marquee.viewportHeight > 0, let rect = marquee.normalizedRect {
@@ -624,7 +627,6 @@ struct LibraryView: View {
                     || frame.minY >= marquee.viewportHeight  // scrolled off below
             }
         }
-        let before = marquee.accumulated
         marquee.accumulated.formUnion(marqueeTick)
         if marquee.accumulated != before || final {
             marquee.highlightedFrames = marquee.accumulated.compactMap { cardFrames[$0] }
