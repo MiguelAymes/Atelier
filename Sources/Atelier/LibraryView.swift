@@ -616,7 +616,7 @@ struct LibraryView: View {
         if marquee.additive { selection.formUnion(model.selectedIDs) }
         if final || selection != model.selectedIDs {
             let now = CFAbsoluteTimeGetCurrent()
-            if final || now - marquee.lastPublish >= 0.08 {
+            if final || now - marquee.lastPublish >= 0.033 {
                 marquee.lastPublish = now
                 model.selectedIDs = selection
             }
@@ -1166,7 +1166,23 @@ private struct MarqueeOverlayRect: View {
     }
 }
 
-struct AssetCard: View {
+/// Equatable so a marquee publish re-renders only the cards whose inputs
+/// actually changed — a sweep crossing one card otherwise re-evaluated every
+/// visible card's body (thumbnails included) on each selection publish.
+/// The `onCardFrame` closure is excluded from the comparison; it is stable
+/// per card position and captures no state the body reads.
+struct AssetCard: View, Equatable {
+    nonisolated static func == (lhs: AssetCard, rhs: AssetCard) -> Bool {
+        lhs.asset == rhs.asset
+            && lhs.repository === rhs.repository
+            && lhs.selected == rhs.selected
+            && lhs.thumbnailRevision == rhs.thumbnailRevision
+            && lhs.query == rhs.query
+            && lhs.marqueeActive == rhs.marqueeActive
+            && lhs.zoomNamespace == rhs.zoomNamespace
+            && lhs.zoomed == rhs.zoomed
+    }
+
     let asset: Asset
     let repository: LibraryRepository
     let selected: Bool
