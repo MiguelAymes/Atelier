@@ -41,6 +41,8 @@ struct AtelierApp: App {
                     .disabled(model == nil || model?.isImporting == true)
                 Button("New Folder…") { model?.presentNewFolder = true }.keyboardShortcut("n", modifiers: [.command, .shift])
                     .disabled(model == nil)
+                Button("Quick Command…") { model?.presentCommandPalette = true }.keyboardShortcut("k", modifiers: .command)
+                    .disabled(model == nil)
             }
             CommandGroup(after: .pasteboard) {
                 Button("Move to Trash") { model?.trashSelected() }.keyboardShortcut(.delete, modifiers: .command)

@@ -243,7 +243,7 @@ struct AssetInspector: View {
                     property("Format", value: asset.fileExtension)
                     if let width = asset.width, let height = asset.height { property("Dimensions", value: "\(width) × \(height)") }
                     property("Size", value: asset.sizeLabel)
-                    property("Added", value: asset.added.formatted(date: .abbreviated, time: .omitted))
+                    property("Added", value: asset.added.formatted(.relative(presentation: .named)))
                     Text(asset.originalName).font(.system(size: 9, design: .monospaced)).foregroundStyle(palette.secondary)
                         .textSelection(.enabled).lineLimit(3)
                 }

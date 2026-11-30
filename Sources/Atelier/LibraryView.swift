@@ -127,6 +127,8 @@ struct LibraryView: View {
     @Bindable var model: LibraryModel
     @State private var isDropTarget = false
     @State private var folderName = ""
+    @State private var renamingFolder: AssetFolder?
+    @State private var deletingFolder: AssetFolder?
     @FocusState private var searchFocused: Bool
     @FocusState private var gridFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -167,12 +169,7 @@ struct LibraryView: View {
         .preferredColorScheme(model.effectiveColorScheme)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: palette)
         .quickLookPreview($model.previewURL)
-        .sheet(item: $model.previewVideoAsset) { asset in
-            VideoPreviewView(url: model.repository.fileURL(for: asset), title: asset.name)
-        }
-        .sheet(item: $model.previewAnimatedAsset) { asset in
-            AnimatedImagePreviewView(url: model.repository.fileURL(for: asset), title: asset.name)
-        }
+        .overlay { floatingOverlays }
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
                 ToastView(toast: toast) { model.toast = nil }
@@ -185,6 +182,30 @@ struct LibraryView: View {
         .alert("Something needs your attention", isPresented: Binding(
             get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
         )) { Button("OK") { model.errorMessage = nil } } message: { Text(model.errorMessage ?? "") }
+        .alert("Rename folder", isPresented: Binding(
+            get: { renamingFolder != nil }, set: { if !$0 { renamingFolder = nil } }
+        )) {
+            TextField("Folder name", text: $folderName)
+            Button("Rename") {
+                if let folder = renamingFolder { Task { await model.renameFolder(folder, to: folderName) } }
+                renamingFolder = nil
+            }
+            Button("Cancel", role: .cancel) { renamingFolder = nil }
+        }
+        .alert("Delete folder?", isPresented: Binding(
+            get: { deletingFolder != nil }, set: { if !$0 { deletingFolder = nil } }
+        )) {
+            Button("Delete", role: .destructive) {
+                if let folder = deletingFolder { Task { await model.deleteFolder(folder) } }
+                deletingFolder = nil
+            }
+            Button("Cancel", role: .cancel) { deletingFolder = nil }
+        } message: {
+            let count = deletingFolder.map { folder in
+                model.assets.filter { $0.folderIDs.contains(folder.id) }.count
+            } ?? 0
+            Text("“\(deletingFolder?.name ?? "")” will be removed. \(count > 0 ? "\(count) \(count == 1 ? "asset keeps its files" : "assets keep their files") and simply leaves this folder." : "No assets are inside it.")")
+        }
         .sheet(isPresented: $model.presentNewFolder) {
             VStack(alignment: .leading, spacing: 20) {
                 Label("New folder", systemImage: "folder.badge.plus").font(.title2.weight(.medium))
@@ -258,6 +279,14 @@ struct LibraryView: View {
                     }
                     ForEach(model.folders) { folder in
                         navigationRow(folder.name, symbol: "folder", scope: .folder(folder.id))
+                            .contextMenu {
+                                Button { renamingFolder = folder; folderName = folder.name } label: {
+                                    Label("Rename…", systemImage: "pencil")
+                                }
+                                Button(role: .destructive) { deletingFolder = folder } label: {
+                                    Label("Delete Folder…", systemImage: "folder.badge.minus")
+                                }
+                            }
                             .dropDestination(for: URL.self) { urls, _ in
                                 guard !model.isImporting, !urls.isEmpty else { return false }
                                 Task { await model.importURLs(urls, into: folder.id) }
@@ -556,6 +585,53 @@ struct LibraryView: View {
                 .background(model.scope == scope ? palette.selected : .clear, in: RoundedRectangle(cornerRadius: 5))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(label)
+    }
+
+    @ViewBuilder
+    private var floatingOverlays: some View {
+        if model.presentCommandPalette {
+            commandPaletteOverlay
+        } else if let asset = model.previewVideoAsset {
+            floatingPreview {
+                VideoPreviewView(url: model.repository.fileURL(for: asset), title: asset.name,
+                    onClose: { model.previewVideoAsset = nil })
+            } dismiss: { model.previewVideoAsset = nil }
+        } else if let asset = model.previewAnimatedAsset {
+            floatingPreview {
+                AnimatedImagePreviewView(url: model.repository.fileURL(for: asset), title: asset.name,
+                    onClose: { model.previewAnimatedAsset = nil })
+            } dismiss: { model.previewAnimatedAsset = nil }
+        }
+    }
+
+    private var commandPaletteOverlay: some View {
+        ZStack {
+            Rectangle().fill(.black.opacity(0.3)).ignoresSafeArea()
+                .onTapGesture { model.presentCommandPalette = false }
+            CommandPalette(model: model)
+                .padding(.top, 90)
+                .transition(.scale(scale: 0.97).combined(with: .opacity))
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.presentCommandPalette)
+    }
+
+    /// Previews float over the still-visible library instead of a modal
+    /// sheet: clicking anywhere outside closes them, and the content still
+    /// drags down to dismiss.
+    private func floatingPreview(@ViewBuilder _ content: () -> some View, dismiss: @escaping () -> Void) -> some View {
+        ZStack {
+            Rectangle().fill(.black.opacity(0.45)).ignoresSafeArea()
+                .onTapGesture(perform: dismiss)
+                .accessibilityLabel("Close preview")
+            content()
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
+                .transition(.asymmetric(
+                    insertion: .scale(scale: 0.96).combined(with: .opacity),
+                    removal: .opacity))
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.previewVideoAsset?.id)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.previewAnimatedAsset?.id)
     }
 
     private enum Density: CaseIterable {

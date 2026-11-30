@@ -6,12 +6,13 @@ import WebKit
 struct VideoPreviewView: View {
     let url: URL
     let title: String
-    @Environment(\.dismiss) private var dismiss
+    var onClose: () -> Void
     @State private var player: AVPlayer
 
-    init(url: URL, title: String) {
+    init(url: URL, title: String, onClose: @escaping () -> Void) {
         self.url = url
         self.title = title
+        self.onClose = onClose
         _player = State(initialValue: AVPlayer(url: url))
     }
 
@@ -21,14 +22,14 @@ struct VideoPreviewView: View {
                 Text(title).font(.headline).lineLimit(1)
                 Spacer()
                 Button("Open in player") { NSWorkspace.shared.open(url) }
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { onClose() }.keyboardShortcut(.cancelAction)
             }.padding(16)
             Group {
                 if url.pathExtension.lowercased() == "webm" { WebMPlayer(url: url) }
                 else { NativeVideoPlayer(player: player) }
             }.frame(minWidth: 720, minHeight: 440)
         }
-        .dragToDismiss()
+        .dragToDismiss(onClose)
         .onAppear { if url.pathExtension.lowercased() != "webm" { player.play() } }
         .onDisappear { player.pause() }
     }
