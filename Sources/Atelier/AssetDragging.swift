@@ -19,33 +19,22 @@ enum AssetDragging {
     /// internal drops silently did nothing. Nothing leaks in practice: the
     /// type identifier is app-specific and the payload is a UUID array.
     static func provider(ids: [UUID], fileURL: URL? = nil) -> NSItemProvider {
+        if let fileURL, let provider = NSItemProvider(contentsOf: fileURL) {
+            // Eager registration: the data is attached at construction, so
+            // the drag session never waits on one of our lazy load
+            // callbacks (whose MainActor-isolated completion parameters
+            // either asserted at entry or deadlocked the session).
+            provider.suggestedName = ids.count == 1 ? "1 asset" : "\(ids.count) assets"
+            return provider
+        }
         let provider = NSItemProvider()
         provider.suggestedName = ids.count == 1 ? "1 asset" : "\(ids.count) assets"
-        registerIDPayload(ids, on: provider)
-        if let fileURL {
-            provider.registerFileRepresentation(forTypeIdentifier: UTType.fileURL.identifier, fileOptions: [], visibility: .all) { completion in
-                deliver(fileURL: fileURL, completion)
-                return nil
-            }
-        }
-        return provider
-    }
-
-    /// NSItemProvider invokes its load callbacks on arbitrary dispatch
-    /// queues. Closures written inside @MainActor contexts (like the SwiftUI
-    /// drop delegate) carry MainActor isolation and assert at entry when
-    /// invoked there, so these helpers live in nonisolated statics and hop
-    /// to the main queue explicitly.
-    nonisolated private static func registerIDPayload(_ ids: [UUID], on provider: NSItemProvider) {
         let data = (try? JSONEncoder().encode(ids)) ?? Data()
         provider.registerDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier, visibility: .all) { completion in
             DispatchQueue.main.async { completion(data, nil) }
             return nil
         }
-    }
-
-    nonisolated private static func deliver(fileURL: URL, _ completion: @escaping @Sendable (URL?, Bool, Error?) -> Void) {
-        DispatchQueue.main.async { completion(fileURL, false, nil) }
+        return provider
     }
 }
 
@@ -78,13 +67,21 @@ struct AssetDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         onTargeted?(false)
+        // File URLs first: internal card drags attach their file eagerly,
+        // so this path has no lazy data loading to wait on. Handlers
+        // resolve known URLs back to assets; foreign ones import.
+        let providers = info.itemProviders(for: [.fileURL])
+        if !providers.isEmpty {
+            return loadFileURLs(providers)
+        }
         if let provider = info.itemProviders(for: [UTType.atelierAssets]).first {
             Self.loadAssetIDs(provider, deliver: onAssets)
             return true
         }
-        // File URLs are both the Finder-import path and the bridge for
-        // internal card drags: handlers resolve known URLs back to assets.
-        let providers = info.itemProviders(for: [.fileURL])
+        return false
+    }
+
+    private func loadFileURLs(_ providers: [NSItemProvider]) -> Bool {
         guard !providers.isEmpty else { return false }
         let group = DispatchGroup()
         var urls: [URL] = []
@@ -104,4 +101,5 @@ struct AssetDropDelegate: DropDelegate {
         }
         return true
     }
+
 }
