@@ -23,7 +23,9 @@ enum AssetDragging {
         provider.suggestedName = ids.count == 1 ? "1 asset" : "\(ids.count) assets"
         provider.registerDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier, visibility: .all) { completion in
             let data = (try? JSONEncoder().encode(ids)) ?? Data()
-            Task { @MainActor in completion(data, nil) }
+            // detached: an inherited-actor Task from this @Sendable closure
+            // trips the Swift 6 executor assertion on background queues.
+            Task.detached { @MainActor in completion(data, nil) }
             return nil
         }
         if let fileURL {
@@ -56,7 +58,7 @@ struct AssetDropDelegate: DropDelegate {
         if let provider = info.itemProviders(for: [UTType.atelierAssets]).first {
             provider.loadDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier) { data, _ in
                 guard let data, let ids = try? JSONDecoder().decode([UUID].self, from: data), !ids.isEmpty else { return }
-                Task { @MainActor in onAssets(ids) }
+                Task.detached { @MainActor in onAssets(ids) }
             }
             return true
         }
@@ -78,7 +80,7 @@ struct AssetDropDelegate: DropDelegate {
         }
         group.notify(queue: .main) {
             guard !urls.isEmpty else { return }
-            Task { @MainActor in onImportURLs(urls) }
+            Task.detached { @MainActor in onImportURLs(urls) }
         }
         return true
     }
