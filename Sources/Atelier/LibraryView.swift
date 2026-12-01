@@ -180,7 +180,6 @@ struct LibraryView: View {
     @Namespace private var filterPill
     @Namespace private var densityPill
     @Namespace private var previewZoom
-    @State private var hoveredScope: LibraryScope?
     @State private var marquee = MarqueeGestureState()
     @State private var scrollPosition = ScrollPosition()
     @State private var autoscrollTask: Task<Void, Never>? = nil
@@ -338,8 +337,8 @@ struct LibraryView: View {
         }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
         ForEach(model.categories, id: \.self) { category in
             if model.count(for: .category(category)) > 0 {
-                navigationRow(category, symbol: "square.stack", scope: .category(category))
-                    .onDrop(of: [UTType.atelierAssets], delegate: AssetDropDelegate(
+                navigationRow(category, symbol: "square.stack", scope: .category(category),
+                    drop: AssetDropDelegate(
                         onAssets: { ids in model.assignCategory(category, to: ids) },
                         acceptsImport: false))
             }
@@ -371,7 +370,11 @@ struct LibraryView: View {
     }
 
     private func folderRow(_ folder: AssetFolder) -> some View {
-        navigationRow(folder.name, symbol: "folder", scope: .folder(folder.id))
+        navigationRow(folder.name, symbol: "folder", scope: .folder(folder.id),
+            drop: AssetDropDelegate(
+                onAssets: { ids in model.fileAssets(ids, into: folder.id) },
+                onImportURLs: { urls in Task { await model.importURLs(urls, into: folder.id) } },
+                acceptsImport: !model.isImporting))
             .contextMenu {
                 Button { renamingFolder = folder; folderName = folder.name } label: {
                     Label("Rename…", systemImage: "pencil")
@@ -380,10 +383,6 @@ struct LibraryView: View {
                     Label("Delete Folder…", systemImage: "folder.badge.minus")
                 }
             }
-            .onDrop(of: [UTType.atelierAssets, .fileURL], delegate: AssetDropDelegate(
-                onAssets: { ids in model.fileAssets(ids, into: folder.id) },
-                onImportURLs: { urls in Task { await model.importURLs(urls, into: folder.id) } },
-                acceptsImport: !model.isImporting))
     }
 
     @ViewBuilder
@@ -397,8 +396,8 @@ struct LibraryView: View {
     }
 
     private func tagRow(_ tag: String) -> some View {
-        navigationRow(tag, symbol: "number", scope: .tag(tag))
-            .onDrop(of: [UTType.atelierAssets], delegate: AssetDropDelegate(
+        navigationRow(tag, symbol: "number", scope: .tag(tag),
+            drop: AssetDropDelegate(
                 onAssets: { ids in model.tagAssets(ids, with: tag) },
                 acceptsImport: false))
     }
@@ -955,27 +954,8 @@ struct LibraryView: View {
         }
     }
 
-    private func rowBackground(_ scope: LibraryScope) -> Color {
-        if model.scope == scope { return palette.selected }
-        if hoveredScope == scope { return palette.selected.opacity(0.35) }
-        return .clear
-    }
-
-    private func navigationRow(_ label: String, symbol: String, scope: LibraryScope) -> some View {
-        Button { model.navigate(scope) } label: {
-            HStack(spacing: 11) {
-                Image(systemName: symbol).font(.system(size: 13, weight: .regular)).frame(width: 17)
-                Text(label).font(.system(size: 12, weight: model.scope == scope ? .medium : .regular)).lineLimit(1)
-                Spacer(minLength: 4)
-                Text(model.count(for: scope).formatted()).font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(palette.secondary)
-            }.padding(.horizontal, 13).padding(.vertical, 10)
-                .background(rowBackground(scope), in: RoundedRectangle(cornerRadius: 5))
-                .contentShape(Rectangle())
-                .onHover { hovering in
-                    if hovering { hoveredScope = scope } else if hoveredScope == scope { hoveredScope = nil }
-                }
-        }.buttonStyle(.plain).help(label)
+    private func navigationRow(_ label: String, symbol: String, scope: LibraryScope, drop: AssetDropDelegate? = nil) -> some View {
+        NavigationRow(label: label, symbol: symbol, scope: scope, model: model, drop: drop)
     }
 
     @ViewBuilder
@@ -1177,6 +1157,69 @@ struct LibraryView: View {
         } else {
             moveSelection(down ? 1 : -1)
         }
+    }
+}
+
+/// Sidebar row with its hover and drop state held locally — the old shared
+/// @State re-evaluated the whole window on every sidebar hover.
+private struct NavigationRow: View {
+    let label: String
+    let symbol: String
+    let scope: LibraryScope
+    let model: LibraryModel
+    /// When set, the row accepts internal asset drags (category/tag filing).
+    var drop: AssetDropDelegate? = nil
+    @Environment(\.palette) private var palette
+    @State private var isHovered = false
+    @State private var isDropTargeted = false
+
+    private var background: Color {
+        if isDropTargeted { return palette.accent.opacity(0.35) }
+        if model.scope == scope { return palette.selected }
+        if isHovered { return palette.selected.opacity(0.35) }
+        return .clear
+    }
+
+    var body: some View {
+        Button { model.navigate(scope) } label: {
+            HStack(spacing: 11) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .regular)).frame(width: 17)
+                Text(label).font(.system(size: 12, weight: model.scope == scope ? .medium : .regular)).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(model.count(for: scope).formatted()).font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(palette.secondary)
+            }.padding(.horizontal, 13).padding(.vertical, 10)
+                .background(background, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+                .onHover { isHovered = $0 }
+        }
+        .buttonStyle(.plain).help(label)
+        .modifier(NavigationRowDrop(drop: drop, isTargeted: $isDropTargeted))
+    }
+}
+
+/// Attaches the drop target only when a handler exists, keeping the
+/// no-drop rows untouched.
+private struct NavigationRowDrop: ViewModifier {
+    let drop: AssetDropDelegate?
+    @Binding var isTargeted: Bool
+
+    func body(content: Content) -> some View {
+        if let drop {
+            content.onDrop(of: Self.types(for: drop), delegate: Self.targeted(drop, isTargeted: $isTargeted))
+        } else {
+            content
+        }
+    }
+
+    private static func targeted(_ drop: AssetDropDelegate, isTargeted: Binding<Bool>) -> AssetDropDelegate {
+        var copy = drop
+        copy.onTargeted = { isTargeted.wrappedValue = $0 }
+        return copy
+    }
+
+    private static func types(for drop: AssetDropDelegate) -> [UTType] {
+        drop.acceptsImport ? [.atelierAssets, .fileURL] : [.atelierAssets]
     }
 }
 

@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import PDFKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -15,6 +16,17 @@ public enum MediaThumbnail {
         guard let image = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary),
               writePNG(image, to: destination) else { return (width, height, nil) }
         return (width, height, DominantColors.extract(from: image))
+    }
+
+    /// First page of a PDF, used as the thumbnail for document assets.
+    public static func pdf(source: URL, destination: URL, maxPixelSize: Int = 640) -> (Int?, Int?) {
+        guard let document = PDFDocument(url: source), let page = document.page(at: 0) else { return (nil, nil) }
+        let bounds = page.bounds(for: .mediaBox)
+        let nsImage = page.thumbnail(of: CGSize(width: maxPixelSize, height: maxPixelSize), for: .mediaBox)
+        if let image = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            _ = writePNG(image, to: destination)
+        }
+        return (Int(bounds.width.rounded()), Int(bounds.height.rounded()))
     }
 
     public static func video(source: URL, destination: URL) -> (Int?, Int?) {

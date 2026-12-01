@@ -12,15 +12,18 @@ struct ImageViewerView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(title).font(.headline).foregroundStyle(palette.ink).lineLimit(1)
+                Text(title).font(.headline).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
                 Spacer()
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
                 Button("Done") { onClose() }.keyboardShortcut(.cancelAction)
+                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
             }.padding(16)
             ZoomableImage(image: image)
                 .frame(minWidth: 720, minHeight: 440)
-                .background(palette.canvas.opacity(0.4))
         }
+        // Letterbox: near-black with 10% transparency, per the viewer spec.
+        .background(Color.black.opacity(0.9))
         .task { image = NSImage(contentsOf: url) }
         .dragToDismiss(onClose)
     }

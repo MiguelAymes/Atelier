@@ -3,6 +3,7 @@ import Testing
 import ImageIO
 import CoreGraphics
 import UniformTypeIdentifiers
+import PDFKit
 @testable import AtelierCore
 
 struct Fixture {
@@ -272,4 +273,25 @@ struct Fixture {
     #expect(relinked.id == asset.id)
     #expect(relinked.originalPath == second.path)
     #expect(try await fixture.repository.assets().count == 1)
+}
+
+@Test func pdfImportUsesFirstPageAsThumbnail() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    let pdfURL = fixture.input.appendingPathComponent("Doc.pdf")
+    let document = PDFDocument()
+    let page = PDFPage()
+    page.setBounds(CGRect(x: 0, y: 0, width: 400, height: 300), for: .mediaBox)
+    document.insert(page, at: 0)
+    #expect(document.write(to: pdfURL))
+
+    guard case .imported(let asset) = try await fixture.repository.importFile(pdfURL) else {
+        Issue.record("Import failed"); return
+    }
+    #expect(asset.kind == .document)
+    #expect(asset.width == 400)
+    #expect(asset.height == 300)
+    let thumbnail = fixture.repository.thumbnailURL(for: asset)
+    #expect(FileManager.default.fileExists(atPath: thumbnail.path))
+    #expect(try Data(contentsOf: thumbnail).count > 0)
 }
