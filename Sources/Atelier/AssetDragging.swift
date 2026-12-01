@@ -63,6 +63,9 @@ struct AssetDropDelegate: DropDelegate {
     /// Nonisolated so the load completion literal carries no actor isolation
     /// (see the note on AssetDragging.registerIDPayload).
     nonisolated private static func loadAssetIDs(_ provider: NSItemProvider, deliver: @escaping ([UUID]) -> Void) {
+        // unchecked rebind: deliver is only ever invoked on the main queue
+        // (the hop below), which is where its closure was formed.
+        nonisolated(unsafe) let deliver = deliver
         provider.loadDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier) { data, _ in
             guard let data, let ids = try? JSONDecoder().decode([UUID].self, from: data), !ids.isEmpty else { return }
             DispatchQueue.main.async { deliver(ids) }
