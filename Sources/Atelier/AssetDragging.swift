@@ -19,11 +19,12 @@ enum AssetDragging {
     /// internal drops silently did nothing. Nothing leaks in practice: the
     /// type identifier is app-specific and the payload is a UUID array.
     static func provider(ids: [UUID], fileURL: URL? = nil) -> NSItemProvider {
-        if let fileURL, let provider = NSItemProvider(contentsOf: fileURL) {
-            // Eager registration: the data is attached at construction, so
-            // the drag session never waits on one of our lazy load
-            // callbacks (whose MainActor-isolated completion parameters
-            // either asserted at entry or deadlocked the session).
+        if let fileURL {
+            // Eager file-URL registration: NSItemProvider(contentsOf:)
+            // attaches file CONTENTS, which the drop side never matches.
+            // The item-init registers the URL itself, synchronously — no
+            // lazy load callbacks to assert, deadlock, or wait on.
+            let provider = NSItemProvider(item: fileURL as NSURL, typeIdentifier: UTType.fileURL.identifier)
             provider.suggestedName = ids.count == 1 ? "1 asset" : "\(ids.count) assets"
             return provider
         }
