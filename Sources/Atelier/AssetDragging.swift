@@ -21,20 +21,31 @@ enum AssetDragging {
     static func provider(ids: [UUID], fileURL: URL? = nil) -> NSItemProvider {
         let provider = NSItemProvider()
         provider.suggestedName = ids.count == 1 ? "1 asset" : "\(ids.count) assets"
-        provider.registerDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier, visibility: .all) { completion in
-            let data = (try? JSONEncoder().encode(ids)) ?? Data()
-            // detached: an inherited-actor Task from this @Sendable closure
-            // trips the Swift 6 executor assertion on background queues.
-            Task.detached { @MainActor in completion(data, nil) }
-            return nil
-        }
+        registerIDPayload(ids, on: provider)
         if let fileURL {
             provider.registerFileRepresentation(forTypeIdentifier: UTType.fileURL.identifier, fileOptions: [], visibility: .all) { completion in
-                completion(fileURL, false, nil)
+                deliver(fileURL: fileURL, completion)
                 return nil
             }
         }
         return provider
+    }
+
+    /// NSItemProvider invokes its load callbacks on arbitrary dispatch
+    /// queues. Closures written inside @MainActor contexts (like the SwiftUI
+    /// drop delegate) carry MainActor isolation and assert at entry when
+    /// invoked there, so these helpers live in nonisolated statics and hop
+    /// to the main queue explicitly.
+    nonisolated private static func registerIDPayload(_ ids: [UUID], on provider: NSItemProvider) {
+        let data = (try? JSONEncoder().encode(ids)) ?? Data()
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier, visibility: .all) { completion in
+            DispatchQueue.main.async { completion(data, nil) }
+            return nil
+        }
+    }
+
+    nonisolated private static func deliver(fileURL: URL, _ completion: @escaping @Sendable (URL?, Bool, Error?) -> Void) {
+        DispatchQueue.main.async { completion(fileURL, false, nil) }
     }
 }
 
@@ -49,6 +60,15 @@ struct AssetDropDelegate: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { true }
 
+    /// Nonisolated so the load completion literal carries no actor isolation
+    /// (see the note on AssetDragging.registerIDPayload).
+    nonisolated private static func loadAssetIDs(_ provider: NSItemProvider, deliver: @escaping ([UUID]) -> Void) {
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier) { data, _ in
+            guard let data, let ids = try? JSONDecoder().decode([UUID].self, from: data), !ids.isEmpty else { return }
+            DispatchQueue.main.async { deliver(ids) }
+        }
+    }
+
     func dropEntered(info: DropInfo) { onTargeted?(true) }
 
     func dropExited(info: DropInfo) { onTargeted?(false) }
@@ -56,10 +76,7 @@ struct AssetDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         onTargeted?(false)
         if let provider = info.itemProviders(for: [UTType.atelierAssets]).first {
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier) { data, _ in
-                guard let data, let ids = try? JSONDecoder().decode([UUID].self, from: data), !ids.isEmpty else { return }
-                Task.detached { @MainActor in onAssets(ids) }
-            }
+            Self.loadAssetIDs(provider, deliver: onAssets)
             return true
         }
         // File URLs are both the Finder-import path and the bridge for
@@ -80,7 +97,7 @@ struct AssetDropDelegate: DropDelegate {
         }
         group.notify(queue: .main) {
             guard !urls.isEmpty else { return }
-            Task.detached { @MainActor in onImportURLs(urls) }
+            onImportURLs(urls)
         }
         return true
     }
