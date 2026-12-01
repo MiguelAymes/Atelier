@@ -377,6 +377,16 @@ final class LibraryModel {
         showToast("Tagged \(count) \(count == 1 ? "asset" : "assets") “\(tag)”")
     }
 
+    /// Maps dropped file URLs back to the assets they belong to — internal
+    /// card drags carry their file URL, and drops resolve through it.
+    func assetIDs(forURLs urls: [URL]) -> [UUID] {
+        let byURL = Dictionary(uniqueKeysWithValues: assets.compactMap { asset -> (String, UUID)? in
+            let url = repository.fileURL(for: asset)
+            return url.isFileURL ? (url.standardizedFileURL.path, asset.id) : nil
+        })
+        return urls.compactMap { byURL[$0.standardizedFileURL.path] }
+    }
+
     /// Files dragged assets under a sidebar category (dropping a card on a
     /// category row adopts that category).
     func assignCategory(_ category: String, to ids: [UUID]) {

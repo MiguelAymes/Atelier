@@ -60,7 +60,8 @@ struct AssetDropDelegate: DropDelegate {
             }
             return true
         }
-        guard acceptsImport else { return false }
+        // File URLs are both the Finder-import path and the bridge for
+        // internal card drags: handlers resolve known URLs back to assets.
         let providers = info.itemProviders(for: [.fileURL])
         guard !providers.isEmpty else { return false }
         let group = DispatchGroup()
