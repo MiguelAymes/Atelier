@@ -174,6 +174,8 @@ public actor LibraryRepository {
                 (width, height, colorHexes) = MediaThumbnail.image(source: mediaSource, destination: thumbnail)
             } else if kind == .video {
                 (width, height) = MediaThumbnail.video(source: mediaSource, destination: thumbnail)
+            } else if suffix == "pdf" {
+                (width, height) = MediaThumbnail.pdf(source: mediaSource, destination: thumbnail)
             }
             let asset = Asset(id: id, name: source.deletingPathExtension().lastPathComponent,
                 originalName: source.lastPathComponent, storedName: storedName, kind: kind,
@@ -197,6 +199,7 @@ public actor LibraryRepository {
         let source = fileURL(for: asset)
         if asset.kind == .video { _ = MediaThumbnail.video(source: source, destination: thumbnail) }
         else if asset.kind == .image { _ = MediaThumbnail.image(source: source, destination: thumbnail) }
+        else if (asset.originalName as NSString).pathExtension.lowercased() == "pdf" { _ = MediaThumbnail.pdf(source: source, destination: thumbnail) }
         return FileManager.default.fileExists(atPath: thumbnail.path)
     }
 

@@ -37,8 +37,17 @@ struct AssetDropDelegate: DropDelegate {
     var onAssets: ([UUID]) -> Void
     var onImportURLs: ([URL]) -> Void = { _ in }
     var acceptsImport: Bool = true
+    /// Fires on hover enter/leave so target rows can highlight.
+    var onTargeted: ((Bool) -> Void)? = nil
+
+    func validateDrop(info: DropInfo) -> Bool { true }
+
+    func dropEntered(info: DropInfo) { onTargeted?(true) }
+
+    func dropExited(info: DropInfo) { onTargeted?(false) }
 
     func performDrop(info: DropInfo) -> Bool {
+        onTargeted?(false)
         if let provider = info.itemProviders(for: [UTType.atelierAssets]).first {
             provider.loadDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier) { data, _ in
                 guard let data, let ids = try? JSONDecoder().decode([UUID].self, from: data), !ids.isEmpty else { return }
