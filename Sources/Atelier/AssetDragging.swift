@@ -13,10 +13,15 @@ enum AssetDragging {
     /// One provider, two representations: internal ids for folders and tags,
     /// and the managed file URL so the same drag exports when dropped in
     /// Finder.
+    ///
+    /// The ids representation uses `.all`: `.ownProcess` is flaky on macOS —
+    /// the payload frequently never reaches the drop target's pasteboard, so
+    /// internal drops silently did nothing. Nothing leaks in practice: the
+    /// type identifier is app-specific and the payload is a UUID array.
     static func provider(ids: [UUID], fileURL: URL? = nil) -> NSItemProvider {
         let provider = NSItemProvider()
         provider.suggestedName = ids.count == 1 ? "1 asset" : "\(ids.count) assets"
-        provider.registerDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier, visibility: .ownProcess) { completion in
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier, visibility: .all) { completion in
             let data = (try? JSONEncoder().encode(ids)) ?? Data()
             Task { @MainActor in completion(data, nil) }
             return nil
