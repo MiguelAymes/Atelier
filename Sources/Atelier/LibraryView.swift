@@ -340,6 +340,7 @@ struct LibraryView: View {
                 navigationRow(category, symbol: "square.stack", scope: .category(category),
                     drop: AssetDropDelegate(
                         onAssets: { ids in model.assignCategory(category, to: ids) },
+                        onImportURLs: { urls in model.assignCategory(category, to: model.assetIDs(forURLs: urls)) },
                         acceptsImport: false))
             }
         }
@@ -373,7 +374,11 @@ struct LibraryView: View {
         navigationRow(folder.name, symbol: "folder", scope: .folder(folder.id),
             drop: AssetDropDelegate(
                 onAssets: { ids in model.fileAssets(ids, into: folder.id) },
-                onImportURLs: { urls in Task { await model.importURLs(urls, into: folder.id) } },
+                onImportURLs: { urls in
+                    let ids = model.assetIDs(forURLs: urls)
+                    if ids.isEmpty { Task { await model.importURLs(urls, into: folder.id) } }
+                    else { model.fileAssets(ids, into: folder.id) }
+                },
                 acceptsImport: !model.isImporting))
             .contextMenu {
                 Button { renamingFolder = folder; folderName = folder.name } label: {
@@ -399,6 +404,7 @@ struct LibraryView: View {
         navigationRow(tag, symbol: "number", scope: .tag(tag),
             drop: AssetDropDelegate(
                 onAssets: { ids in model.tagAssets(ids, with: tag) },
+                onImportURLs: { urls in model.tagAssets(model.assetIDs(forURLs: urls), with: tag) },
                 acceptsImport: false))
     }
 
@@ -788,7 +794,8 @@ struct LibraryView: View {
                                 }
                                 .onTapGesture { model.select(asset); gridFocused = true }
                                 .onDrag {
-                                    AssetDragging.provider(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id])
+                                    AssetDragging.provider(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id],
+                                        fileURL: model.repository.fileURL(for: asset))
                                 }
                                 .contextMenu { assetMenu(asset) }
                                 .accessibilityElement(children: .ignore)
