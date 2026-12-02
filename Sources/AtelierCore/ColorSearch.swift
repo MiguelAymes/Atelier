@@ -1,7 +1,22 @@
 import Foundation
 
 /// Shared CIELAB color math for extraction and color search.
-enum ColorMath {
+public enum ColorMath {
+    /// Hue in 0..<1 of a hex color (red at 0), for the rainbow sort.
+    public static func hue(hex: String) -> Double? {
+        let raw = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard raw.count == 6, let value = UInt64(raw, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 255) / 255, g = Double((value >> 8) & 255) / 255, b = Double(value & 255) / 255
+        let maxC = max(r, g, b), minC = min(r, g, b)
+        guard maxC > minC else { return nil }   // gray: no hue
+        let d = maxC - minC
+        let h: Double
+        if maxC == r { h = ((g - b) / d).truncatingRemainder(dividingBy: 6) }
+        else if maxC == g { h = (b - r) / d + 2 }
+        else { h = (r - g) / d + 4 }
+        return (h < 0 ? h + 6 : h) / 6
+    }
+
     public typealias Lab = (l: Double, a: Double, b: Double)
 
     // Guarded exclusively by labCacheLock; the unsafe isolation escape is

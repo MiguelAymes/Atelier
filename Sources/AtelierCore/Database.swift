@@ -18,6 +18,7 @@ final class Database {
         try execute("CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, added REAL NOT NULL, payload TEXT NOT NULL)")
         try execute("CREATE INDEX IF NOT EXISTS assets_added ON assets(added DESC)")
         try execute("CREATE TABLE IF NOT EXISTS folders (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        try execute("CREATE TABLE IF NOT EXISTS smartfolders (id TEXT PRIMARY KEY, name TEXT NOT NULL, payload TEXT NOT NULL)")
         try execute("PRAGMA user_version = 1")
     }
 

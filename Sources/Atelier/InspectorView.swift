@@ -202,8 +202,8 @@ struct AssetInspector: View {
                     TagTokenField(tags: Binding(
                         get: { tags },
                         set: { tags = $0; commitTagTokens() }
-                    ), onFilter: { tag in model.navigate(.tag(tag)) })
-                    Text("Type a tag and press Return. Click a tag to filter by it.").font(.system(size: 9)).foregroundStyle(palette.secondary)
+                    ), onFilter: { tag in model.toggleTag(tag) })
+                    Text("Type a tag and press Return. Click a tag to add it to the filter.").font(.system(size: 9)).foregroundStyle(palette.secondary)
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -241,6 +241,20 @@ struct AssetInspector: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 12) {
                     EyebrowLabel("FILE DETAILS")
+                    HStack(spacing: 3) {
+                        ForEach(1...5, id: \.self) { star in
+                            Button {
+                                model.mutate(asset.id) { $0.rating = (asset.rating == star ? 0 : star) }
+                            } label: {
+                                Image(systemName: star <= asset.rating ? "star.fill" : "star")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(star <= asset.rating ? palette.accent : palette.secondary)
+                            }.buttonStyle(.plain)
+                                .help("Rate \(star)\(star == 1 ? "star" : "stars") · click the current rating to clear")
+                                .accessibilityLabel("\(star) \(star == 1 ? "star" : "stars")")
+                        }
+                        Spacer()
+                    }
                     property("Format", value: asset.fileExtension)
                     if let width = asset.width, let height = asset.height { property("Dimensions", value: "\(width) × \(height)") }
                     property("Size", value: asset.sizeLabel)

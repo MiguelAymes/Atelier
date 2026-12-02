@@ -9,7 +9,7 @@ enum LibraryScope: Hashable {
 }
 
 enum AssetSort: String, CaseIterable {
-    case newest = "Newest first", oldest = "Oldest first", name = "Name", size = "File size"
+    case newest = "Newest first", oldest = "Oldest first", name = "Name", size = "File size", color = "Color"
 }
 
 enum AssetDisplayMode: String, CaseIterable {
@@ -29,6 +29,12 @@ final class LibraryModel {
     var scope: LibraryScope = .all
     var query = ""
     var kind: AssetKind?
+    /// Multi-tag filtering: selected tags combine by ALL (AND) or ANY (OR).
+    var selectedTags: Set<String> = []
+    var tagMatchAll = true
+    /// Minimum star rating for the culling filter (0 = no filter).
+    var minRating = 0
+    var smartFolders: [SmartFolder] = []
     var colorFilterHex: String?
     var colorAccuracy = ColorSearch.defaultAccuracy
     var colorFilterGrayscale = false
@@ -106,6 +112,7 @@ final class LibraryModel {
             case .oldest: $0.added < $1.added
             case .name: $0.name.localizedStandardCompare($1.name) == .orderedAscending
             case .size: $0.byteCount > $1.byteCount
+            case .color: Self.byHue($0, $1)
             }
         }
     }
@@ -133,6 +140,19 @@ final class LibraryModel {
         case .category(let category): inScope = !asset.isTrashed && (asset.category ?? "Uncategorized") == category
         }
         return inScope && (query.isEmpty || asset.matches(query)) && matchesColorFilter(asset)
+            && matchesTagFilter(asset) && asset.rating >= minRating
+    }
+
+    private func matchesTagFilter(_ asset: Asset) -> Bool {
+        guard !selectedTags.isEmpty else { return true }
+        return tagMatchAll
+            ? selectedTags.allSatisfy { asset.tags.contains($0) }
+            : selectedTags.contains { asset.tags.contains($0) }
+    }
+
+    /// Toggles a tag into the multi-tag filter.
+    func toggleTag(_ tag: String) {
+        if selectedTags.contains(tag) { selectedTags.remove(tag) } else { selectedTags.insert(tag) }
     }
 
     func analysisState(for asset: Asset) -> AssetAnalysisState {
@@ -214,15 +234,126 @@ final class LibraryModel {
         }
     }
 
+    /// Rainbow shelf: order by the hue of the first stored swatch; assets
+    /// without palette data sit at the end in name order.
+    nonisolated private static func byHue(_ lhs: Asset, _ rhs: Asset) -> Bool {
+        let left = lhs.colorHexes?.first.flatMap(ColorMath.hue(hex:))
+        let right = rhs.colorHexes?.first.flatMap(ColorMath.hue(hex:))
+        switch (left, right) {
+        case let (l?, r?): return l == r ? lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending : l < r
+        case (nil, _?): return false
+        case (_?, nil): return true
+        default: return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    /// Match count for a smart folder without applying it.
+    func count(forSmart folder: SmartFolder) -> Int {
+        let prepared = folder.colorHex.flatMap { ColorSearch.prepare(query: $0, accuracy: colorAccuracy) }
+        return assets.filter { asset in
+            !asset.isTrashed
+                && (folder.query.isEmpty || asset.matches(folder.query))
+                && (folder.kindRawValue.flatMap(AssetKind.init(rawValue:)) == nil || asset.kind.rawValue == folder.kindRawValue)
+                && (folder.colorHex == nil || prepared?.matches(hexes: asset.colorHexes) == true)
+                && (!folder.grayscale || ColorSearch.isGrayscale(hexes: asset.colorHexes))
+                && (folder.tags.isEmpty || (folder.matchAllTags
+                    ? folder.tags.allSatisfy { asset.tags.contains($0) }
+                    : folder.tags.contains { asset.tags.contains($0) }))
+                && asset.rating >= folder.minRating
+        }.count
+    }
+
     func navigate(_ scope: LibraryScope) {
+        // A fresh view starts from a clean filter slate; smart folders set
+        // their own state right after navigating.
+        selectedTags = []
+        minRating = 0
         self.scope = scope
         selectedIDs = []
+    }
+
+    // MARK: Smart folders
+
+    /// Snapshots the current filters under a name.
+    func createSmartFolder(named name: String) {
+        let folder = SmartFolder(name: name, query: query, kindRawValue: kind?.rawValue,
+            colorHex: colorFilterHex, grayscale: colorFilterGrayscale,
+            tags: selectedTags.sorted(), matchAllTags: tagMatchAll, minRating: minRating)
+        Task {
+            do {
+                try await repository.saveSmartFolder(folder)
+                smartFolders.append(folder)
+                smartFolders.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                showToast("Saved smart folder \(folder.name)")
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    func applySmartFolder(_ folder: SmartFolder) {
+        navigate(.all)
+        query = folder.query
+        kind = folder.kindRawValue.flatMap(AssetKind.init(rawValue:))
+        colorFilterGrayscale = folder.grayscale
+        colorFilterHex = folder.colorHex
+        selectedTags = Set(folder.tags)
+        tagMatchAll = folder.matchAllTags
+        minRating = folder.minRating
+        if sort == .color { sort = .newest }
+    }
+
+    func deleteSmartFolder(_ folder: SmartFolder) {
+        smartFolders.removeAll { $0.id == folder.id }
+        Task { try? await repository.deleteSmartFolder(id: folder.id) }
+    }
+
+    // MARK: Rating
+
+    /// Rates every selected asset; 0 clears the rating.
+    func rateSelected(_ rating: Int) {
+        for id in selectedIDs { mutate(id) { $0.rating = rating } }
+        if !selectedIDs.isEmpty {
+            showToast(rating == 0 ? "Cleared rating" : "Rated \(rating) \(rating == 1 ? "star" : "stars")")
+        }
+    }
+
+    // MARK: Batch rename
+
+    /// Tokens available to rename patterns.
+    static let renameTokens: [(String, String)] = [
+        ("{n}", "running number, 1…"), ("{nn}", "running number, 01…"),
+        ("{name}", "current name"), ("{category}", "category"),
+        ("{type}", "file type"), ("{date}", "date added"),
+    ]
+
+    func renderedRename(_ pattern: String, for asset: Asset, index: Int) -> String {
+        pattern
+            .replacingOccurrences(of: "{nn}", with: String(format: "%02d", index + 1))
+            .replacingOccurrences(of: "{n}", with: String(index + 1))
+            .replacingOccurrences(of: "{name}", with: asset.name)
+            .replacingOccurrences(of: "{category}", with: asset.category ?? "Uncategorized")
+            .replacingOccurrences(of: "{type}", with: asset.kind.label)
+            .replacingOccurrences(of: "{date}", with: asset.added.formatted(.dateTime.year().month().day()))
+    }
+
+    /// Renames the given assets (sorted as displayed) using the pattern.
+    func renameAssets(_ ids: [UUID], pattern: String) {
+        let ordered = visibleAssets.filter { ids.contains($0.id) }
+        guard !ordered.isEmpty else { return }
+        var renamed = 0
+        for (index, asset) in ordered.enumerated() {
+            let newName = renderedRename(pattern, for: asset, index: index)
+            guard !newName.isEmpty, newName != asset.name else { continue }
+            mutate(asset.id) { $0.name = newName }
+            renamed += 1
+        }
+        if renamed > 0 { showToast("Renamed \(renamed) \(renamed == 1 ? "asset" : "assets")") }
     }
 
     func load() async {
         do {
             assets = try await repository.assets()
             folders = try await repository.folders()
+            smartFolders = try await repository.smartFolders()
             automationSettings = try await repository.automationSettings()
             appearance = automationSettings
         } catch { errorMessage = error.localizedDescription }
