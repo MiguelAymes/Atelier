@@ -881,7 +881,7 @@ struct LibraryView: View {
         .id(model.scope)
         .transition(.opacity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onDrop(of: [UTType.fileURL, .image, .url], delegate: WebDropDelegate(
+        .onDrop(of: [UTType.fileURL, .image, .url, .text], delegate: WebDropDelegate(
             onFileURLs: { urls in Task { await model.importURLs(urls) } },
             onImage: { data, name in model.importDroppedImageData(data, suggestedName: name) },
             onWebURLs: { urls in model.importWebImages(urls: urls) },

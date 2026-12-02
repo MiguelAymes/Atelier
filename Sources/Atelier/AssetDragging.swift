@@ -90,6 +90,15 @@ struct WebDropDelegate: DropDelegate {
                 Self.loadURL(provider) { url in
                     if url.isFileURL { onFileURLs([url]) } else { onWebURLs([url]) }
                 }
+            } else if types.contains(where: { UTType($0)?.conforms(to: .text) == true }) {
+                // Firefox drags: no bitmap, just the image URL as plain text.
+                Self.loadText(provider) { text in
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let url = URL(string: trimmed),
+                       ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                        onWebURLs([url])
+                    }
+                }
             } else { continue }
             handled = true
         }
@@ -101,6 +110,19 @@ struct WebDropDelegate: DropDelegate {
         _ = provider.loadObject(ofClass: URL.self) { url, _ in
             guard let url else { return }
             DispatchQueue.main.async { deliver(url) }
+        }
+    }
+
+    nonisolated private static func loadText(_ provider: NSItemProvider, deliver: @escaping (String) -> Void) {
+        nonisolated(unsafe) let deliver = deliver
+        let type = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .text) == true }
+        guard let type else { return }
+        provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+            guard let data else { return }
+            let text = String(data: data, encoding: .utf8)
+                ?? String(data: data, encoding: .utf16LittleEndian)
+                ?? String(decoding: data, as: UTF8.self)
+            DispatchQueue.main.async { deliver(text) }
         }
     }
 
