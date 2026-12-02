@@ -92,6 +92,7 @@ struct AutomationSettingsView: View {
                     ))
                     Text("Off: imports reference the files where they are — nothing is duplicated, and deleting an asset never touches the original. On: files are copied into the library folder, so it stays self-contained.")
                         .font(.system(size: 10)).foregroundStyle(palette.secondary).fixedSize(horizontal: false, vertical: true)
+                    ThumbnailStorageView(model: model)
                     Picker("AI provider", selection: $draft.engine) {
                         ForEach(AnalysisEngine.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
@@ -111,7 +112,7 @@ struct AutomationSettingsView: View {
                             .scrollContentBackground(.hidden)
                             .frame(height: 100)
                             .padding(.horizontal, 7).padding(.vertical, 5)
-                            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
+                            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                             .overlay(alignment: .topLeading) {
                                 if draft.customInstructions.isEmpty {
                                     Text("What should the model focus on?")
@@ -132,7 +133,7 @@ struct AutomationSettingsView: View {
                         .scrollContentBackground(.hidden)
                         .frame(height: 70)
                         .padding(.horizontal, 7).padding(.vertical, 5)
-                        .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
+                        .background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                         .overlay(alignment: .topLeading) {
                             if (draft.namingInstructions ?? "").isEmpty {
                                 Text("For example: Use 2–6 words, emphasizing the subject and style.")
@@ -179,14 +180,14 @@ struct AutomationSettingsView: View {
                                     .textFieldStyle(.plain)
                                     .onSubmit { commitRename($row) }
                                 Button { requestDelete(row) } label: {
-                                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
                                 }
                                 .buttonStyle(PressScale()).foregroundStyle(palette.secondary)
                                 .frame(width: 20, height: 20).contentShape(Rectangle())
                                 .help("Delete category")
                                 .accessibilityLabel("Delete category \(row.name)")
                             }
-                            .padding(7).background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 5))
+                            .padding(7).background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                             .onDrag { NSItemProvider(object: row.id.uuidString as NSString) }
                             .onDrop(of: [.text], delegate: CategoryReorderDelegate(itemID: row.id, rows: $categoryRows))
                         }
@@ -361,10 +362,10 @@ struct AutomationSettingsView: View {
     /// live through the existing appearance onChange chain.
     private func colorRow(title: String, description: String, defaultHex: String, selection: Binding<String?>) -> some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 5)
+            RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous)
                 .fill(Color(hex: selection.wrappedValue ?? defaultHex))
                 .frame(width: 26, height: 18)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line))
+                .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(palette.line))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 11, weight: .medium))
                 Text(description).font(.system(size: 10)).foregroundStyle(palette.secondary)
@@ -380,7 +381,7 @@ struct AutomationSettingsView: View {
             ))
             .textFieldStyle(.plain).font(.system(size: 11, design: .monospaced))
             .frame(width: 88).padding(6)
-            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
+            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
             Button("Reset") { selection.wrappedValue = nil }
                 .buttonStyle(.link).font(.system(size: 10))
                 .help("Back to \(defaultHex)")

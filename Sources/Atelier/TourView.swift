@@ -67,8 +67,8 @@ struct TourView: View {
             }
         }
         .padding(22).frame(width: 330, alignment: .leading)
-        .background(palette.elevated, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.line))
+        .background(palette.elevated, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerPanel, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerPanel, style: .continuous).stroke(palette.line))
         .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
     }
 

@@ -42,14 +42,21 @@ public struct Asset: Codable, Identifiable, Hashable, Sendable {
     /// keeping a managed copy: fileURL resolves here, nothing was duplicated,
     /// and permanent deletion leaves the file untouched. nil = managed copy.
     public var originalPath: String? = nil
+    public var sourcePageURL: String? = nil
+    public var sourceImageURL: String? = nil
+    public var creator: String? = nil
+    public var usageNotes: String? = nil
+    public var stackID: UUID? = nil
+    public var isStackCover: Bool? = nil
+    /// nil = unreviewed, keep/reject are review decisions, never deletion.
+    public var reviewDecision: String? = nil
 
     public var fileExtension: String { (originalName as NSString).pathExtension.uppercased() }
     public var sizeLabel: String { ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file) }
 
     public func matches(_ query: String) -> Bool {
-        let words = query.split(whereSeparator: \.isWhitespace)
-        let text = ([name, originalName, notes, descriptionText ?? "", category ?? "", analysis?.recognizedText ?? ""] + tags).joined(separator: " ")
-        return words.allSatisfy { text.localizedStandardContains(String($0)) }
+        let text = ([name, originalName, notes, descriptionText ?? "", category ?? "", analysis?.recognizedText ?? "", sourcePageURL ?? "", creator ?? "", usageNotes ?? ""] + tags).joined(separator: " ")
+        return AssetSearch.matches(query, in: text)
     }
 }
 

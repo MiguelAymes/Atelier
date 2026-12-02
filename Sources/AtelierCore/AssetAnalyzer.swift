@@ -26,7 +26,7 @@ public actor AssetAnalyzer {
     private var validatedModel: String?
     public init() {}
 
-    public func analyze(asset: Asset, fileURL: URL, settings: AutomationSettings) async throws -> AssetAnalysis {
+    public func analyze(asset: Asset, fileURL: URL, settings: AutomationSettings, thumbnailURL: URL? = nil) async throws -> AssetAnalysis {
         try Task.checkCancellation()
         let categories = settings.validCategories
         guard asset.kind == .image || asset.kind == .video else {
@@ -37,8 +37,7 @@ public actor AssetAnalyzer {
 
         let image: CGImage
         if asset.kind == .video {
-            let poster = fileURL.deletingLastPathComponent().deletingLastPathComponent()
-                .appendingPathComponent("Thumbnails").appendingPathComponent(asset.id.uuidString + ".png")
+            let poster = thumbnailURL ?? ThumbnailCache.url(in: fileURL.deletingLastPathComponent().deletingLastPathComponent(), id: asset.id)
             if let source = CGImageSourceCreateWithURL(poster as CFURL, nil),
                let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil) {
                 image = decoded

@@ -2,6 +2,26 @@
 
 A native macOS reference library inspired by Eagle's collect, organize, and browse workflow. Built with SwiftUI and AppKit, with SQLite metadata and a managed local file library. No third-party Swift dependencies. Local recognition needs no account; optional cloud providers require your own connection.
 
+## Studio workflows
+
+Open **Studio** in the selection bar for side-by-side comparison with linked zoom/pan, culling with P (keep), X (reject), U (unreviewed), 0–5 ratings and optional auto-advance, moodboards, and similar-image review. Keep/reject decisions are metadata; rejected images remain in the library. Studio → Review decisions filters the library by those decisions.
+
+Select at least two assets and choose **Studio → Stack selected assets**. The first is the cover. The card context menu expands/collapses the stack, changes its cover, or dissolves it. Filters select matching members before choosing a visible cover; stacks never hide all matches.
+
+Right-click a library card, stack, or sidebar folder and choose **Add to moodboard → board name**, or **New moodboard…**. Multi-selection is supported; a stack contributes all active image members, and a folder contributes its active image contents. Non-image assets are skipped. Existing board images are not added twice. The confirmation offers **Open board**.
+
+Moodboards initially arrange imported images into rows that preserve their true aspect ratios, without white tiles, padding, cropping or stretching. Images can then be dragged freely; select any item for a top-left move handle and bottom-right resize handle. Notes resize independently in width/height; images keep their proportions. Edits save and remain when switching boards. **Arrange** (grid icon) explicitly resets the full layout; adding another batch of images also arranges the board. Adding a note or removing an item leaves existing placement alone. Use **Background** for a saved board color included in exports. **Add note** creates an empty, focused text field directly on the board; existing notes and image captions remain editable. Layouts/colors save in `Moodboards.json`; PNG/PDF exports use a 1600 × 1000 canvas, originals when available and thumbnail fallback.
+
+The inspector's **Source & usage** section is collapsed by default and stores webpage, original image URL, creator and usage notes. Browser drops capture URL metadata and HTML image/source information from the drag pasteboard before the native image transfer finishes, so pixel-based imports can also retain supplied URLs. Direct image-URL imports record that image URL. A missing page URL stays empty: unrelated tabs are never inspected and missing credits/permissions are never guessed. Internal card drags suppress the external collect overlay.
+
+Similarity review uses a local luminance difference hash to suggest related compositions, with adjustable tolerance and explicit comparison, stacking, and Move to Trash actions. It can miss crops or edits and can flag simple layouts incorrectly. Exact byte duplicates are already prevented by the importer's digest check.
+
+Asset search treats a space as completion of a word: `car` can match `cargo`, while `car ` matches the complete word car. Each completed term is required; the final unfinished term remains a partial search. Sidebar tag clicks select one tag, while Shift-click adds/removes tags from a combination. Escape dismisses the ⌘K command palette.
+
+Choose **Sort by → Custom** to reorder library cards by dragging onto a card (insertion before that card). Grid/list support selected groups, and a collapsed stack moves its members together. Positions save globally in `CustomOrder.json`; other sort modes preserve their existing behavior.
+
+Thumbnails remain bounded to 640 pixels and one preferred cache file per asset. New opaque thumbnails use JPEG at quality 0.76 only when at least 10% smaller than PNG; transparency stays PNG. **Settings → Thumbnail storage → Optimize existing thumbnail cache** compacts older previews and reports savings. Originals remain unchanged. The cache grows with the asset count; no disk quota or automatic eviction is implemented.
+
 ## Open the app
 
 Open `dist/Atelier.app`. The current build targets Apple Silicon, macOS 15 or newer.
@@ -123,7 +143,7 @@ The build script creates a locally ad-hoc-signed `.app`. Distribution to other M
 
 ## Scope
 
-This is a working first version, not feature parity with Eagle. Browser capture, screenshots, clipboard image import, nested/renamable/deletable folders, saved custom smart folders, semantic search, similarity search, and cloud sync are future work. Large-library performance has not been benchmarked. Metadata is loaded into memory for filtering and sorting; file hashing, copying and thumbnail generation run on a serial repository actor. Video posters use AVFoundation first and can fall back to an installed FFmpeg for containers macOS cannot decode. Formats outside the native player require an installed external player for playback.
+This is a working first version, not feature parity with Eagle. Screenshots, clipboard image import, nested folders, semantic search, and cloud sync are future work. Browser image drops, saved smart folders, and a basic local similarity review are implemented. Large-library performance has not been benchmarked. Metadata is loaded into memory for filtering and sorting; file hashing, copying and thumbnail generation run on a serial repository actor. Video posters use AVFoundation first and can fall back to an installed FFmpeg for containers macOS cannot decode. Formats outside the native player require an installed external player for playback.
 
 The design is based on Eagle's public [interface documentation](https://en.eagle.cool/support/article/eagles-user-interface), [library model](https://en.eagle.cool/support/article/what-is-the-library), and [feature documentation](https://en.eagle.cool/support/desktop). The installed Eagle 4.0.0 ASAR and organization UI were also inspected. The reconstruction uses fresh Swift code; see [the evidence ledger](investigation/FINDINGS.md) for observations and limits.
 

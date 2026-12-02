@@ -44,8 +44,8 @@ struct ColorFilterChip: View {
             Text("Color").font(.system(size: 10, weight: .medium))
         }
         .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(model.colorFilterActive ? palette.selected.opacity(0.65) : .clear, in: RoundedRectangle(cornerRadius: 5))
-        .overlay(RoundedRectangle(cornerRadius: 5).stroke(model.colorFilterActive ? palette.accent.opacity(0.6) : .clear, lineWidth: 1))
+        .background(model.colorFilterActive ? palette.selected.opacity(0.65) : .clear, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(model.colorFilterActive ? palette.accent.opacity(0.6) : .clear, lineWidth: 1))
         .foregroundStyle(model.colorFilterActive ? palette.ink : palette.secondary)
     }
 }
@@ -74,10 +74,10 @@ struct ColorSearchMenu: View {
                 }
             }
             HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 5)
+                RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous)
                     .fill(currentColor)
                     .frame(width: 24, height: 20)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line))
+                    .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(palette.line))
                 TextField("#FF0000", text: $hexText)
                     .font(.system(size: 11, design: .monospaced)).textFieldStyle(.plain)
                     .onSubmit { apply(hexText) }
@@ -117,8 +117,8 @@ struct ColorSearchMenu: View {
                         .position(x: saturation * size.width, y: (1 - brightness) * size.height)
                 }
                 .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line))
+                .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(palette.line))
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                     saturation = min(max(Double(value.location.x / size.width), 0), 1)
@@ -129,7 +129,7 @@ struct ColorSearchMenu: View {
             GeometryReader { geometry in
                 let height: CGFloat = 154
                 ZStack(alignment: .top) {
-                    RoundedRectangle(cornerRadius: 5)
+                    RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous)
                         .fill(LinearGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red],
                             startPoint: .top, endPoint: .bottom))
                     Circle()
@@ -138,8 +138,8 @@ struct ColorSearchMenu: View {
                         .offset(y: CGFloat(hue) * height - 3)
                 }
                 .frame(width: 14, height: height)
-                .clipShape(RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line))
+                .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(palette.line))
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                     hue = min(max(value.location.y / height, 0), 1)
@@ -171,19 +171,19 @@ struct ColorSearchMenu: View {
             Group {
                 if preset == nil {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 5).fill(palette.sidebar)
+                        RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).fill(palette.sidebar)
                         Rectangle().fill(palette.secondary.opacity(0.8)).frame(width: 14, height: 1.5).rotationEffect(.degrees(-45))
                     }
                 } else if preset == "gray" {
                     LinearGradient(colors: [Color(hex: "#FFFFFF"), Color(hex: "#777777"), Color(hex: "#111111")],
                         startPoint: .topLeading, endPoint: .bottomTrailing)
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                        .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                 } else {
-                    RoundedRectangle(cornerRadius: 5).fill(Color(hex: preset!))
+                    RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).fill(Color(hex: preset!))
                 }
             }
             .frame(height: 22)
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(isActive(preset) ? palette.accent : palette.line,
+            .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(isActive(preset) ? palette.accent : palette.line,
                 lineWidth: isActive(preset) ? 2 : 1))
         }
         .buttonStyle(PressScale())

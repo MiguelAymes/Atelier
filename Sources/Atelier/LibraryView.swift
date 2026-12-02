@@ -144,7 +144,7 @@ struct PreviewPanelChrome: ViewModifier {
         case .card:
             content
                 .background(palette.elevated)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.cornerPanel, style: .continuous))
         case .bare:
             content
         }
@@ -158,7 +158,7 @@ struct EyebrowLabel: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text).font(.system(size: 9, weight: .medium)).tracking(1.5).foregroundStyle(palette.secondary)
+        Text(text).font(.panelEyebrow).tracking(1.2).foregroundStyle(palette.secondary)
     }
 }
 
@@ -173,6 +173,7 @@ extension Color {
 struct LibraryView: View {
     @Bindable var model: LibraryModel
     @State private var isDropTarget = false
+    @State private var browserDragSource: BrowserDragSource?
     @State private var folderName = ""
     @State private var renamingFolder: AssetFolder?
     @State private var deletingFolder: AssetFolder?
@@ -193,6 +194,7 @@ struct LibraryView: View {
     @State private var saveSmartFolderName = ""
     @State private var presentBatchRename = false
     @State private var renamePattern = "{name}"
+    @State private var newMoodboardRequest: MoodboardCreationRequest?
     @State private var scrollPosition = ScrollPosition()
     @State private var autoscrollTask: Task<Void, Never>? = nil
     @State private var cardFrames: [UUID: CGRect] = [:]
@@ -298,6 +300,10 @@ struct LibraryView: View {
                 + (referenced > 0 ? "\(referenced) referenced \(referenced == 1 ? "file stays" : "files stay") untouched on disk. " : "")
                 + (managed > 0 ? "\(managed) library \(managed == 1 ? "copy moves" : "copies move") to the Finder Trash, so a mistake is recoverable there. " : ""))
         }
+        .sheet(item: $newMoodboardRequest) { request in
+            MoodboardCreationView(model: model, request: request)
+        }
+        .sheet(isPresented: $model.presentStudio) { StudioView(model: model) }
         .sheet(isPresented: $presentSaveSmart) { saveSmartFolderSheet }
         .sheet(isPresented: $presentBatchRename) { batchRenameSheet }
         .sheet(isPresented: $model.presentNewFolder) {
@@ -321,6 +327,10 @@ struct LibraryView: View {
             Button("Search") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden()
         }
         .onChange(of: model.scope) { _, _ in gridFocused = true }
+        .onChange(of: model.browserAssets.map(\.id)) { _, ids in
+            let displayed = Set(ids)
+            cardFrames = cardFrames.filter { displayed.contains($0.key) }
+        }
         .onChange(of: model.query) { _, _ in model.selectedIDs = [] }
         .onChange(of: model.kind) { _, _ in model.selectedIDs = [] }
     }
@@ -399,6 +409,8 @@ struct LibraryView: View {
                 },
                 acceptsImport: !model.isImporting))
             .contextMenu {
+                moodboardMenu(model.assets.filter { !$0.isTrashed && $0.kind == .image && $0.folderIDs.contains(folder.id) }.map(\.id), name: folder.name)
+                Divider()
                 Button { renamingFolder = folder; folderName = folder.name } label: {
                     Label("Rename…", systemImage: "pencil")
                 }
@@ -462,7 +474,7 @@ struct LibraryView: View {
                 Text(model.count(forSmart: folder).formatted()).font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(palette.secondary)
             }.padding(.horizontal, 13).padding(.vertical, 10)
-                .background(palette.selected.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
+                .background(palette.selected.opacity(0.18), in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).help("Apply saved search: \(folder.name)")
@@ -496,7 +508,7 @@ struct LibraryView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "internaldrive").font(.system(size: 16))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("ON THIS MAC").font(.system(size: 9, weight: .semibold)).tracking(1.4)
+                        EyebrowLabel("ON THIS MAC")
                         Text("\(model.assets.count) assets · \(ByteCountFormatter.string(fromByteCount: model.assets.reduce(0) { $0 + $1.byteCount }, countStyle: .file))")
                             .font(.system(size: 10)).foregroundStyle(palette.secondary)
                     }
@@ -513,8 +525,8 @@ struct LibraryView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 6) {
                         Image(systemName: "square.stack").font(.system(size: 10))
-                        Text("PERSONAL LIBRARY").tracking(1.6)
-                    }.font(.system(size: 9, weight: .medium)).foregroundStyle(palette.secondary)
+                        EyebrowLabel("PERSONAL LIBRARY")
+                    }.foregroundStyle(palette.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(model.title).font(.system(size: 31, weight: .regular, design: .serif)).tracking(-0.7)
                         Text(model.visibleAssets.count.formatted()).font(.system(size: 13, design: .monospaced))
@@ -559,7 +571,7 @@ struct LibraryView: View {
                 Button { model.chooseImport() } label: {
                     Label("Import assets", systemImage: "plus").font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 15).padding(.vertical, 10)
-                }.buttonStyle(PressScale()).foregroundStyle(palette.canvas).background(palette.accent, in: RoundedRectangle(cornerRadius: 5))
+                }.buttonStyle(PressScale()).foregroundStyle(palette.canvas).background(palette.accent, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                     .disabled(model.isImporting).help("Import files or folders · ⌘I")
             }
             HStack(spacing: 10) {
@@ -574,8 +586,8 @@ struct LibraryView: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 11)
-            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line, lineWidth: 1))
+            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(palette.line, lineWidth: 1))
         }
         .padding(.horizontal, 28).padding(.top, 46).padding(.bottom, 23)
     }
@@ -635,15 +647,15 @@ struct LibraryView: View {
                         withAnimation { scrollPosition.scrollTo(id: entry.id, anchor: .top) }
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 8, weight: .medium, design: .monospaced))
+                    .font(.system(size: 9, weight: .medium, design: .monospaced))
                     .foregroundStyle(palette.secondary)
                     .frame(width: 16, height: 11).contentShape(Rectangle())
                     .help("Jump to \(entry.letter)")
                 }
             }
             .padding(.vertical, 8).padding(.horizontal, 3)
-            .background(palette.elevated.opacity(0.9), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.line))
+            .background(palette.elevated.opacity(0.9), in: RoundedRectangle(cornerRadius: PanelMetrics.cornerCard, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerCard, style: .continuous).stroke(palette.line))
             .padding(.trailing, 8)
         }
     }
@@ -764,19 +776,24 @@ struct LibraryView: View {
                 dropVeil
             }
         }
-        // Browser-flavored drops (bitmap, remote URL, Firefox plain-text)
-        // live at this level: the grid's file-URL dropDestination sits
-        // deeper and consumes Finder/internal drags first — each handler
-        // keeps the code path that is proven in production.
-        .onDrop(of: [UTType.image, .url, .text], delegate: WebDropDelegate(
-            onImage: { data, name in model.importDroppedImageData(data, suggestedName: name) },
-            onWebURLs: { urls in model.importWebImages(urls: urls) },
-            isTargeted: { isDropTarget = $0 }))
+        // One destination negotiates every supported representation. Nested URL
+        // targets claimed browser drags but decoded them into empty arrays.
+        .dropDestination(for: ImportedDrop.self) { items, _ in
+            guard !AssetDragging.isInternalDrag else { return false }
+            guard !items.isEmpty, !model.isImporting else { return false }
+            let captured = BrowserDragSource.capture()
+            let sources = browserDragSource?.changeCount == captured.changeCount ? browserDragSource!.sources : captured.sources
+            model.importDroppedItems(items, dragSources: sources)
+            return true
+        } isTargeted: { targeted in
+            isDropTarget = targeted && !AssetDragging.isInternalDrag
+            if isDropTarget { browserDragSource = BrowserDragSource.capture() }
+        }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: model.scope)
     }
 
     private var dropVeil: some View {
-        RoundedRectangle(cornerRadius: 10).fill(palette.selected.opacity(0.96))
+        RoundedRectangle(cornerRadius: PanelMetrics.cornerCard, style: .continuous).fill(palette.selected.opacity(0.96))
             .overlay {
                 VStack(spacing: 14) {
                     Image(systemName: "square.and.arrow.down").font(.system(size: 36, weight: .light))
@@ -789,9 +806,10 @@ struct LibraryView: View {
     private var gridScroll: some View {
         ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
-                        ForEach(model.visibleAssets) { asset in
+                        ForEach(model.browserAssets) { asset in
                             AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query,
                                 analysisState: model.analysisState(for: asset),
+                                stackCount: model.stackCount(for: asset),
                                 marqueeActive: marquee.start != nil,
                                 onCardFrame: { frame in
                                     guard cardFrames[asset.id] != frame else { return }
@@ -808,6 +826,8 @@ struct LibraryView: View {
                                         Label(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites",
                                             systemImage: asset.isFavorite ? "heart.slash" : "heart")
                                     }
+                                    stackActions(asset)
+                                    cardMoodboardMenu(asset)
                                     Divider()
                                     Button { model.export(asset) } label: { Label("Export Original…", systemImage: "square.and.arrow.up") }
                                     Button {
@@ -830,6 +850,7 @@ struct LibraryView: View {
                                     AssetDragging.provider(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id],
                                         fileURL: model.repository.fileURL(for: asset))
                                 }
+                                .modifier(CardReorderTarget(model: model, assetID: asset.id))
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("\(asset.name), \(asset.kind.label)\(model.selectedIDs.contains(asset.id) ? ", selected" : "")")
                                 .accessibilityAddTraits(.isButton)
@@ -889,25 +910,7 @@ struct LibraryView: View {
         .id(model.scope)
         .transition(.opacity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .dropDestination(for: URL.self) { urls, _ in
-            if let handle = FileHandle(forWritingAtPath: "/tmp/atelier-drops.log") {
-                handle.seekToEndOfFile()
-                handle.write(Data("\(Date()) inner dropDestination received: \(urls)\n".utf8))
-                handle.closeFile()
-            } else {
-                try? "\(Date()) inner dropDestination received: \(urls)\n".write(toFile: "/tmp/atelier-drops.log", atomically: true, encoding: .utf8)
-            }
-            // This handler's URL registration also claims drags carrying a
-            // plain web URL (Chrome et al), so route those to the downloader
-            // instead of filtering them out and starving the outer delegate.
-            let files = urls.filter(\.isFileURL)
-            let web = urls.filter { !$0.isFileURL }
-            if !web.isEmpty { model.importWebImages(urls: web) }
-            if files.isEmpty { return !web.isEmpty }
-            guard !model.isImporting else { return !web.isEmpty }
-            Task { await model.importURLs(files) }
-            return true
-        } isTargeted: { isDropTarget = $0 }
+
     }
 
     private var assetListScroll: some View {
@@ -919,14 +922,14 @@ struct LibraryView: View {
                 Text("SIZE").frame(width: 85, alignment: .trailing)
                 Text("ADDED").frame(width: 95, alignment: .trailing)
             }
-            .font(.system(size: 9, weight: .semibold))
+            .font(.panelEyebrow)
             .tracking(1)
             .foregroundStyle(palette.secondary)
             .padding(.horizontal, 22).frame(height: 32)
             Rectangle().fill(palette.line).frame(height: 1)
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(model.visibleAssets) { asset in
+                    ForEach(model.browserAssets) { asset in
                         AssetListRow(asset: asset, repository: model.repository,
                             selected: model.selectedIDs.contains(asset.id),
                             thumbnailRevision: model.thumbnailRevision,
@@ -944,6 +947,7 @@ struct LibraryView: View {
                                 fileURL: model.repository.fileURL(for: asset))
                         }
                         .contextMenu { assetMenu(asset) }
+                        .modifier(CardReorderTarget(model: model, assetID: asset.id))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(asset.name), \(asset.kind.label)\(model.selectedIDs.contains(asset.id) ? ", selected" : "")")
                         .accessibilityAddTraits(.isButton)
@@ -966,11 +970,7 @@ struct LibraryView: View {
         }
         .id(model.scope)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .dropDestination(for: URL.self) { urls, _ in
-            guard !model.isImporting, !urls.isEmpty else { return false }
-            Task { await model.importURLs(urls) }
-            return true
-        } isTargeted: { isDropTarget = $0 }
+
     }
 
     /// Active combination filters — shown only while a multi-tag selection
@@ -982,7 +982,7 @@ struct LibraryView: View {
             }
             if model.selectedTags.count > 1 {
                 Text(model.tagMatchAll ? "match all" : "match any")
-                    .font(.system(size: 9, weight: .medium)).foregroundStyle(palette.secondary)
+                    .font(.system(size: 10, weight: .medium)).foregroundStyle(palette.secondary)
             }
             if model.minRating > 0 {
                 HStack(spacing: 4) {
@@ -1049,7 +1049,7 @@ struct LibraryView: View {
         if let first = model.visibleAssets.first(where: { model.selectedIDs.contains($0.id) }) {
             let preview = model.renderedRename(renamePattern, for: first, index: 0)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Preview").font(.system(size: 9, weight: .medium)).foregroundStyle(palette.secondary)
+                Text("Preview").font(.system(size: 10, weight: .medium)).foregroundStyle(palette.secondary)
                 Text(first.name).font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary)
                 Text("→  \(preview.isEmpty ? "(empty)" : preview)").font(.system(size: 11, design: .monospaced))
             }
@@ -1058,7 +1058,7 @@ struct LibraryView: View {
 
     private func filterTagChip(_ tag: String) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "number").font(.system(size: 9))
+            Image(systemName: "number").font(.system(size: 10))
             Text(tag).font(.system(size: 10)).lineLimit(1)
             Button { model.toggleTag(tag) } label: {
                 Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
@@ -1083,8 +1083,22 @@ struct LibraryView: View {
             if !model.selectedIDs.isEmpty {
                 Button("Deselect") { model.deselectAll() }.foregroundStyle(palette.secondary)
             }
+            Menu("Studio") {
+                Button("Compare selected images…") { model.openStudio(.compare) }
+                Button("Cull this collection…") { model.openStudio(.cull) }
+                Button("Moodboards…") { model.openStudio(.boards) }
+                Button("Review similar images…") { model.openStudio(.duplicates) }
+                Divider()
+                Menu("Review decisions") {
+                    Button("Show all") { model.reviewFilter = nil }
+                    Button("Kept") { model.reviewFilter = "keep" }
+                    Button("Rejected") { model.reviewFilter = "reject" }
+                    Button("Unreviewed") { model.reviewFilter = "unreviewed" }
+                }
+                Button("Stack selected assets") { model.stackSelection() }.disabled(model.selectedIDs.count < 2)
+            }
             Spacer(minLength: 8)
-            Text("\(model.selectedIDs.count.formatted()) selected")
+            Text("\(model.selectedIDs.count.formatted()) selected" + (model.reviewFilter.map { " · \($0)" } ?? ""))
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary)
             if model.scope != .trash, !model.selectedIDs.isEmpty {
                 Button { renamePattern = "{name}"; presentBatchRename = true } label: {
@@ -1118,9 +1132,9 @@ struct LibraryView: View {
     private var emptyState: some View {
         VStack(spacing: 18) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8).stroke(palette.line, lineWidth: 1).frame(width: 66, height: 80).rotationEffect(.degrees(-12)).offset(x: -15, y: 3)
-                RoundedRectangle(cornerRadius: 8).fill(palette.canvas).frame(width: 66, height: 80)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.line, lineWidth: 1)).rotationEffect(.degrees(10)).offset(x: 12)
+                RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(palette.line, lineWidth: 1).frame(width: 66, height: 80).rotationEffect(.degrees(-12)).offset(x: -15, y: 3)
+                RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).fill(palette.canvas).frame(width: 66, height: 80)
+                    .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(palette.line, lineWidth: 1)).rotationEffect(.degrees(10)).offset(x: 12)
                 Image(systemName: model.scope == .trash ? "trash" : "photo.on.rectangle.angled")
                     .font(.system(size: 27, weight: .ultraLight)).foregroundStyle(palette.accent)
             }.frame(height: 100)
@@ -1398,6 +1412,7 @@ struct LibraryView: View {
     }
 
     private func clearAllFilters() {
+        model.reviewFilter = nil
         if case .tag = model.scope { model.navigate(.all) }
         model.query = ""
         model.kind = nil
@@ -1433,6 +1448,8 @@ struct LibraryView: View {
 
     @ViewBuilder private func assetMenu(_ asset: Asset) -> some View {
         Button("Quick Look") { model.preview(asset) }
+        stackActions(asset)
+        cardMoodboardMenu(asset)
         if !asset.isTrashed { Button("Generate Labels & Description") { model.organize(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]) } }
         Button(asset.isFavorite ? "Remove from Favorites" : "Add to Favorites") { model.mutate(asset.id) { $0.isFavorite.toggle() } }
         Button("Export Original…") { model.export(asset) }
@@ -1452,6 +1469,33 @@ struct LibraryView: View {
         }
     }
 
+    private func cardMoodboardMenu(_ asset: Asset) -> some View {
+        let ids = model.selectedIDs.contains(asset.id) ? model.selectedIDs : [asset.id]
+        return moodboardMenu(model.moodboardImageIDs(for: ids), name: asset.name)
+    }
+
+    private func moodboardMenu(_ ids: [UUID], name: String) -> some View {
+        Menu("Add to moodboard") {
+            ForEach(model.moodboards) { board in
+                Button(board.name) { model.addToMoodboard(ids, boardID: board.id) }
+            }
+            if !model.moodboards.isEmpty { Divider() }
+            Button("New moodboard…") {
+                newMoodboardRequest = MoodboardCreationRequest(imageIDs: ids, name: name)
+            }
+        }.disabled(ids.isEmpty)
+    }
+
+    @ViewBuilder private func stackActions(_ asset: Asset) -> some View {
+        if let id = asset.stackID {
+            Button(model.expandedStacks.contains(id) ? "Collapse stack" : "Expand stack (\(model.stackCount(for: asset)))") {
+                if model.expandedStacks.contains(id) { model.expandedStacks.remove(id) } else { model.expandedStacks.insert(id) }
+            }
+            Button("Use as stack cover") { model.setStackCover(asset) }
+            Button("Dissolve stack") { model.dissolveStack(asset) }
+        }
+    }
+
     private func createFolder() {
         let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
@@ -1461,7 +1505,7 @@ struct LibraryView: View {
     }
 
     private func moveSelection(_ offset: Int) {
-        let assets = model.visibleAssets
+        let assets = model.browserAssets
         guard !assets.isEmpty else { return }
         let current = assets.firstIndex { model.selectedIDs.contains($0.id) } ?? (offset > 0 ? -1 : assets.count)
         model.selectedIDs = [assets[min(assets.count - 1, max(0, current + offset))].id]
@@ -1471,7 +1515,7 @@ struct LibraryView: View {
     /// row) via the cached card frames; at the grid's edge it falls back to
     /// the next asset in list order.
     private func moveSelectionVertical(down: Bool) {
-        let assets = model.visibleAssets
+        let assets = model.browserAssets
         guard !assets.isEmpty else { return }
         if let current = assets.first(where: { model.selectedIDs.contains($0.id) }),
            let frame = cardFrames[current.id],
@@ -1587,7 +1631,7 @@ private struct FilterChip: View {
     var body: some View {
         HStack(spacing: 5) {
             Text(text)
-            Text(count.formatted()).font(.system(size: 9, design: .monospaced))
+            Text(count.formatted()).font(.panelCount)
                 .foregroundStyle(palette.secondary)
         }
         // Uniform weight: a weight change would resize the active chip,
@@ -1646,7 +1690,7 @@ private struct TagRow: View {
     private var selected: Bool { model.selectedTags.contains(label) }
 
     var body: some View {
-        Button { model.toggleTag(label) } label: {
+        Button { model.selectSidebarTag(label, extending: NSEvent.modifierFlags.contains(.shift) || NSApp.currentEvent?.modifierFlags.contains(.shift) == true) } label: {
             HStack(spacing: 11) {
                 Image(systemName: selected ? "number.circle.fill" : "number").font(.system(size: 13)).frame(width: 17)
                 Text(label).font(.system(size: 12, weight: selected ? .medium : .regular)).lineLimit(1)
@@ -1654,11 +1698,11 @@ private struct TagRow: View {
                 Text(model.count(for: .tag(label)).formatted()).font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(palette.secondary)
             }.padding(.horizontal, 13).padding(.vertical, 10)
-                .background(background, in: RoundedRectangle(cornerRadius: 5))
+                .background(background, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                 .contentShape(Rectangle())
                 .onHover { isHovered = $0 }
         }
-        .buttonStyle(.plain).help("Toggle tag filter: \(label)")
+        .buttonStyle(.plain).help("Select tag: \(label) · Shift-click to add or remove")
         .modifier(NavigationRowDrop(drop: drop, isTargeted: $isDropTargeted))
     }
 
@@ -1699,7 +1743,7 @@ private struct NavigationRow: View {
                 Text(model.count(for: scope).formatted()).font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(palette.secondary)
             }.padding(.horizontal, 13).padding(.vertical, 10)
-                .background(background, in: RoundedRectangle(cornerRadius: 5))
+                .background(background, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                 .contentShape(Rectangle())
                 .onHover { isHovered = $0 }
         }
@@ -1774,7 +1818,7 @@ private struct MarqueeOverlayRect: View {
         ZStack {
             ForEach(marquee.highlightedFrames.indices, id: \.self) { index in
                 let frame = marquee.highlightedFrames[index]
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: PanelMetrics.cornerCard, style: .continuous)
                     .strokeBorder(accent.opacity(0.75), lineWidth: 1.5)
                     .frame(width: frame.width, height: frame.height)
                     .position(x: frame.midX, y: frame.midY)
@@ -1804,6 +1848,7 @@ struct AssetCard: View, Equatable {
             && lhs.thumbnailRevision == rhs.thumbnailRevision
             && lhs.query == rhs.query
             && lhs.analysisState == rhs.analysisState
+            && lhs.stackCount == rhs.stackCount
             && lhs.marqueeActive == rhs.marqueeActive
             && lhs.zoomNamespace == rhs.zoomNamespace
             && lhs.zoomed == rhs.zoomed
@@ -1815,6 +1860,7 @@ struct AssetCard: View, Equatable {
     let thumbnailRevision: Int
     var query = ""
     var analysisState: AssetAnalysisState = .idle
+    var stackCount = 0
     var marqueeActive = false
     var onCardFrame: ((CGRect) -> Void)? = nil
     var zoomNamespace: Namespace.ID? = nil
@@ -1829,16 +1875,21 @@ struct AssetCard: View, Equatable {
                 ThumbnailView(asset: asset, repository: repository, revision: thumbnailRevision)
                     .frame(maxWidth: .infinity).frame(height: 170)
                     .background(palette.sidebar)
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                     .modifier(ZoomMatch(namespace: zoomNamespace, id: asset.id, active: zoomed))
                 if asset.kind != .image {
                     Image(systemName: asset.kind.symbol).font(.system(size: 11))
-                        .padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5)).padding(8)
+                        .padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous)).padding(8)
+                }
+                if stackCount > 1 {
+                    Label("\(stackCount)", systemImage: "square.stack.fill")
+                        .font(.system(size: 10)).padding(6).background(.regularMaterial, in: Capsule())
+                        .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
                 if asset.rating > 0 {
                     Text(String(repeating: "★", count: asset.rating))
                         .font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.accent)
-                        .padding(5).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5)).padding(6)
+                        .padding(5).background(.regularMaterial, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous)).padding(6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 }
                 if analysisState != .idle {
@@ -1857,19 +1908,19 @@ struct AssetCard: View, Equatable {
             HStack(spacing: 6) {
                 Text(highlightedName(asset.name)).font(.system(size: 11, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 0)
-                Text(asset.fileExtension).font(.system(size: 8, design: .monospaced)).foregroundStyle(palette.secondary)
+                Text(asset.fileExtension).font(.panelCount).foregroundStyle(palette.secondary)
             }
             HStack(spacing: 5) {
                 Text(asset.category.flatMap { $0 == "Uncategorized" ? nil : $0 } ?? asset.width.flatMap { width in asset.height.map { "\(width) × \($0)" } } ?? asset.kind.label)
                 Text("·")
                 Text(asset.sizeLabel)
                 Spacer(minLength: 0)
-            }.font(.system(size: 9)).foregroundStyle(palette.secondary).lineLimit(1)
+            }.font(.panelFootnote).foregroundStyle(palette.secondary).lineLimit(1)
         }
         .padding(7)
         .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
-        .background(selected ? palette.selected.opacity(0.5) : isHovered ? palette.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? palette.accent.opacity(0.75) : palette.line, lineWidth: selected ? 1.5 : 1))
+        .background(selected ? palette.selected.opacity(0.5) : isHovered ? palette.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerCard, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerCard, style: .continuous).stroke(selected ? palette.accent.opacity(0.75) : palette.line, lineWidth: selected ? 1.5 : 1))
         .animation(reduceMotion || marqueeActive ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
         .animation(reduceMotion ? nil : (isHovered ? .easeOut(duration: 0.16) : .easeOut(duration: 0.1)), value: isHovered)
         .onHover { isHovered = $0 }
@@ -1915,8 +1966,8 @@ private struct AssetListRow: View {
         HStack(spacing: 12) {
             ThumbnailView(asset: asset, repository: repository, revision: thumbnailRevision)
                 .frame(width: 48, height: 48)
-                .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
-                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                 .modifier(ZoomMatch(namespace: zoomNamespace, id: asset.id, active: zoomed))
             VStack(alignment: .leading, spacing: 4) {
                 Text(asset.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
@@ -1938,7 +1989,7 @@ private struct AssetListRow: View {
         .foregroundStyle(palette.ink)
         .padding(.horizontal, 6).frame(height: 64)
         .background(selected ? palette.selected.opacity(0.65) : isHovered ? palette.selected.opacity(0.3) : .clear,
-            in: RoundedRectangle(cornerRadius: 7))
+            in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
         .overlay(alignment: .bottom) { Rectangle().fill(palette.line.opacity(0.7)).frame(height: 1) }
         .onHover { isHovered = $0 }
     }
@@ -1955,7 +2006,7 @@ private struct AssetAnalysisBadge: View {
             } else {
                 Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
             }
-            Text(label).font(.system(size: 9, weight: .medium))
+            Text(label).font(.system(size: 10, weight: .medium))
         }
         .foregroundStyle(state == .failed ? .orange : state == .succeeded ? palette.accent : palette.ink)
         .padding(.horizontal, 8).padding(.vertical, 5)

@@ -64,8 +64,9 @@ struct CommandPalette: View {
                     .foregroundStyle(palette.ink)
                     .tint(palette.accent)
                     .focused($fieldFocused)
+                    .onExitCommand { model.presentCommandPalette = false }
                     .onSubmit { run(matches.indices.contains(selection) ? matches[selection] : matches.first) }
-                Text("esc").font(.system(size: 9, design: .monospaced)).foregroundStyle(palette.secondary)
+                Text("esc").font(.panelCount).foregroundStyle(palette.secondary)
             }
             .padding(14)
             Rectangle().fill(palette.line).frame(height: 1)
@@ -88,10 +89,12 @@ struct CommandPalette: View {
             }
         }
         .frame(width: 540)
-        .background(palette.elevated, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.line))
+        .background(palette.elevated, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerPanel, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerPanel, style: .continuous).stroke(palette.line))
         .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
         .onAppear { fieldFocused = true }
+        .onExitCommand { model.presentCommandPalette = false }
+        .onKeyPress(.escape) { model.presentCommandPalette = false; return .handled }
         .onKeyPress(.upArrow) { move(-1); return .handled }
         .onKeyPress(.downArrow) { move(1); return .handled }
         .onChange(of: query) { _, _ in selection = 0 }
@@ -103,10 +106,10 @@ struct CommandPalette: View {
                 .foregroundStyle(palette.secondary)
             Text(command.title).font(.system(size: 12)).foregroundStyle(palette.ink).lineLimit(1)
             Spacer()
-            Text(command.subtitle).font(.system(size: 9)).foregroundStyle(palette.secondary)
+            Text(command.subtitle).font(.panelFootnote).foregroundStyle(palette.secondary)
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(isSelected ? palette.selected.opacity(0.7) : .clear, in: RoundedRectangle(cornerRadius: 5))
+        .background(isSelected ? palette.selected.opacity(0.7) : .clear, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
     }
 
     private func move(_ delta: Int) {

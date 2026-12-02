@@ -45,7 +45,7 @@ struct TagTokenField: View {
                 token(tag)
             }
             TextField("Add a tag", text: $draft)
-                .textFieldStyle(.plain).font(.system(size: 11))
+                .textFieldStyle(.plain).font(.panelBody)
                 .frame(minWidth: 110, alignment: .leading)
                 .focused($focused)
                 .onSubmit { commitDraft() }
@@ -61,15 +61,15 @@ struct TagTokenField: View {
                 }
         }
         .padding(10)
-        .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
-        .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.line))
+        .background(palette.canvas, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(palette.line))
         .onTapGesture { focused = true }
     }
 
     private func token(_ tag: String) -> some View {
         HStack(spacing: 6) {
             Button { onFilter(tag) } label: {
-                Text(tag).font(.system(size: 10)).lineLimit(1)
+                Text(tag).font(.panelFootnote).lineLimit(1)
             }
             .buttonStyle(PressScale())
             .foregroundStyle(palette.ink)

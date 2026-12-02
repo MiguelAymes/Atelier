@@ -1,0 +1,37 @@
+import SwiftUI
+import AtelierCore
+
+private struct CardReorderDelegate: DropDelegate {
+    let enabled: Bool
+    let onDrop: ([UUID]) -> Void
+    let targeted: (Bool) -> Void
+    func validateDrop(info: DropInfo) -> Bool { enabled && info.hasItemsConforming(to: [.atelierAssets]) }
+    func dropEntered(info: DropInfo) { if enabled { targeted(true) } }
+    func dropExited(info: DropInfo) { targeted(false) }
+    func dropUpdated(info: DropInfo) -> DropProposal? { enabled ? DropProposal(operation: .move) : nil }
+    func performDrop(info: DropInfo) -> Bool {
+        targeted(false)
+        guard enabled, info.hasItemsConforming(to: [.atelierAssets]) else { return false }
+        let ids = AssetDragging.takePendingIDs()
+        guard !ids.isEmpty else { return false }
+        onDrop(ids)
+        return true
+    }
+}
+
+struct CardReorderTarget: ViewModifier {
+    let model: LibraryModel
+    let assetID: UUID
+    @State private var targeted = false
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .leading) {
+                if targeted && model.sort == .custom {
+                    Capsule().fill(Color.accentColor).frame(width: 4).padding(.vertical, 4).allowsHitTesting(false)
+                }
+            }
+            .onDrop(of: [.atelierAssets], delegate: CardReorderDelegate(
+                enabled: model.sort == .custom,
+                onDrop: { ids in model.reorderAssets(ids, before: assetID) }, targeted: { targeted = $0 }))
+    }
+}

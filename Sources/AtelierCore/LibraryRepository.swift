@@ -23,11 +23,30 @@ public actor LibraryRepository {
     }
 
     public nonisolated func thumbnailURL(for asset: Asset) -> URL {
-        root.appendingPathComponent("Thumbnails").appendingPathComponent(asset.id.uuidString + ".png")
+        ThumbnailCache.url(in: root, id: asset.id)
     }
 
     public func assets() throws -> [Asset] {
         try database.rows("SELECT payload FROM assets ORDER BY added DESC").map { try decoder.decode(Asset.self, from: Data($0[0].utf8)) }
+    }
+
+    public func customOrder() throws -> [UUID] {
+        let url = root.appendingPathComponent("CustomOrder.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try decoder.decode([UUID].self, from: Data(contentsOf: url))
+    }
+    public func saveCustomOrder(_ ids: [UUID]) throws {
+        try encoder.encode(ids).write(to: root.appendingPathComponent("CustomOrder.json"), options: .atomic)
+    }
+
+    public func moodboards() throws -> [Moodboard] {
+        let url = root.appendingPathComponent("Moodboards.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try decoder.decode([Moodboard].self, from: Data(contentsOf: url))
+    }
+
+    public func saveMoodboards(_ boards: [Moodboard]) throws {
+        try encoder.encode(boards).write(to: root.appendingPathComponent("Moodboards.json"), options: .atomic)
     }
 
     public func folders() throws -> [AssetFolder] {
@@ -104,7 +123,7 @@ public actor LibraryRepository {
             guard let payload = rows.first?.first else { continue }
             let asset = try decoder.decode(Asset.self, from: Data(payload.utf8))
             try database.execute("DELETE FROM assets WHERE id = ?", values: [id.uuidString])
-            try? FileManager.default.removeItem(at: thumbnailURL(for: asset))
+            ThumbnailCache.remove(in: root, id: asset.id)
             if asset.originalPath != nil {
                 // Referenced file: the library entry and thumbnail go, the
                 // file itself stays exactly where it is.
@@ -191,6 +210,7 @@ public actor LibraryRepository {
             } else if suffix == "pdf" {
                 (width, height, colorHexes) = MediaThumbnail.pdf(source: mediaSource, destination: thumbnail)
             }
+            ThumbnailCache.compactPNG(at: thumbnail)
             let asset = Asset(id: id, name: source.deletingPathExtension().lastPathComponent,
                 originalName: source.lastPathComponent, storedName: storedName, kind: kind,
                 byteCount: Int64(values.fileSize ?? 0), width: width, height: height, added: Date(),
@@ -202,7 +222,7 @@ public actor LibraryRepository {
             return .imported(asset)
         } catch {
             try? FileManager.default.removeItem(at: destination)
-            try? FileManager.default.removeItem(at: thumbnail)
+            ThumbnailCache.remove(in: root, id: id)
             throw error
         }
     }
@@ -214,7 +234,8 @@ public actor LibraryRepository {
         if asset.kind == .video { _ = MediaThumbnail.video(source: source, destination: thumbnail) }
         else if asset.kind == .image { _ = MediaThumbnail.image(source: source, destination: thumbnail) }
         else if (asset.originalName as NSString).pathExtension.lowercased() == "pdf" { _ = MediaThumbnail.pdf(source: source, destination: thumbnail) }
-        return FileManager.default.fileExists(atPath: thumbnail.path)
+        ThumbnailCache.compactPNG(at: thumbnail)
+        return FileManager.default.fileExists(atPath: thumbnailURL(for: asset).path)
     }
 
     public func update(_ asset: Asset) throws {

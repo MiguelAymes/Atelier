@@ -3,13 +3,14 @@ import AppKit
 import AtelierCore
 import Observation
 import UniformTypeIdentifiers
+import ImageIO
 
 enum LibraryScope: Hashable {
     case all, favorites, recent, untagged, trash, folder(UUID), tag(String), category(String)
 }
 
 enum AssetSort: String, CaseIterable {
-    case newest = "Newest first", oldest = "Oldest first", name = "Name", size = "File size", color = "Color"
+    case newest = "Newest first", oldest = "Oldest first", name = "Name", size = "File size", color = "Color", custom = "Custom"
 }
 
 enum AssetDisplayMode: String, CaseIterable {
@@ -33,17 +34,26 @@ final class LibraryModel {
     var selectedTags: Set<String> = []
     var tagMatchAll = true
     /// Minimum star rating for the culling filter (0 = no filter).
+    var reviewFilter: String?
     var minRating = 0
     var smartFolders: [SmartFolder] = []
     var colorFilterHex: String?
     var colorAccuracy = ColorSearch.defaultAccuracy
     var colorFilterGrayscale = false
     var sort: AssetSort = .newest
+    var customOrder: [UUID] = []
+    private var orderSaveTask: Task<Void, Never>?
     var selectedIDs: Set<UUID> = []
     var thumbnailSize: Double = 190
     var displayMode: AssetDisplayMode = .grid
     var thumbnailRevision = 0
     var showInspector = true
+    var expandedStacks: Set<UUID> = []
+    var moodboards: [Moodboard] = []
+    var activeMoodboardID: UUID?
+    var boardSaveTask: Task<Void, Never>?
+    var presentStudio = false
+    var studioTab = StudioTab.compare
     var isLoading = true
     var isImporting = false
     var importProgress = 0.0
@@ -106,13 +116,19 @@ final class LibraryModel {
         let result = assets.filter { asset in
             matchesCurrentFilters(asset) && (kind == nil || asset.kind == kind)
         }
+        let positions = Dictionary(uniqueKeysWithValues: customOrder.enumerated().map { ($0.element, $0.offset) })
         return result.sorted {
             switch sort {
-            case .newest: $0.added > $1.added
-            case .oldest: $0.added < $1.added
-            case .name: $0.name.localizedStandardCompare($1.name) == .orderedAscending
-            case .size: $0.byteCount > $1.byteCount
-            case .color: Self.byHue($0, $1)
+            case .newest: return $0.added > $1.added
+            case .oldest: return $0.added < $1.added
+            case .name: return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            case .size: return $0.byteCount > $1.byteCount
+            case .color: return Self.byHue($0, $1)
+            case .custom:
+                if let a = positions[$0.id], let b = positions[$1.id] { return a < b }
+                if positions[$0.id] != nil { return true }
+                if positions[$1.id] != nil { return false }
+                return $0.added == $1.added ? $0.id.uuidString < $1.id.uuidString : $0.added > $1.added
             }
         }
     }
@@ -141,6 +157,7 @@ final class LibraryModel {
         }
         return inScope && (query.isEmpty || asset.matches(query)) && matchesColorFilter(asset)
             && matchesTagFilter(asset) && asset.rating >= minRating
+            && (reviewFilter == nil || (asset.reviewDecision ?? "unreviewed") == reviewFilter)
     }
 
     private func matchesTagFilter(_ asset: Asset) -> Bool {
@@ -151,6 +168,10 @@ final class LibraryModel {
     }
 
     /// Toggles a tag into the multi-tag filter.
+    func selectSidebarTag(_ tag: String, extending: Bool) {
+        if extending { toggleTag(tag) } else { selectedTags = [tag] }
+    }
+
     func toggleTag(_ tag: String) {
         if selectedTags.contains(tag) { selectedTags.remove(tag) } else { selectedTags.insert(tag) }
     }
@@ -267,6 +288,7 @@ final class LibraryModel {
         // A fresh view starts from a clean filter slate; smart folders set
         // their own state right after navigating.
         selectedTags = []
+        reviewFilter = nil
         minRating = 0
         self.scope = scope
         selectedIDs = []
@@ -352,8 +374,10 @@ final class LibraryModel {
     func load() async {
         do {
             assets = try await repository.assets()
+            customOrder = try await repository.customOrder()
             folders = try await repository.folders()
             smartFolders = try await repository.smartFolders()
+            moodboards = try await repository.moodboards()
             automationSettings = try await repository.automationSettings()
             appearance = automationSettings
         } catch { errorMessage = error.localizedDescription }
@@ -448,44 +472,63 @@ final class LibraryModel {
         return candidate
     }
 
-    /// Image bitmap dragged straight from a browser page: saved into the
-    /// Documents download folder and imported (referenced by default).
-    func importDroppedImageData(_ data: Data, suggestedName: String?) {
-        let stamp = Date().formatted(.dateTime.year().month().day().hour().minute().second())
-        let base = Self.dropSafeName(suggestedName) ?? "Image \(stamp)"
-        let destination = uniqueDownloadURL(base: base, ext: "png")
-        do { try data.write(to: destination) } catch { errorMessage = error.localizedDescription; return }
-        Task { await importURLs([destination]) }
+    /// Collect all representations in one batch so multiple dropped images do
+    /// not race the importer's isImporting guard and silently lose items.
+    func importDroppedItems(_ items: [ImportedDrop], dragSources: [BrowserImageSource] = []) {
+        Task {
+            var files: [URL] = []
+            var sources: [URL: BrowserImageSource] = [:]
+            var failures: [String] = []
+            for (index, item) in items.enumerated() {
+                var source = dragSources.count == items.count ? dragSources[index] : BrowserImageSource()
+                do {
+                    switch item {
+                    case .file(let url):
+                        files.append(url); sources[url] = source
+                    case .image(let data):
+                        let saved = try saveDroppedImage(data, name: nil)
+                        files.append(saved); sources[saved] = source
+                    case .remote(let url):
+                        status = "Downloading image…"
+                        let (data, response) = try await URLSession.shared.data(from: url)
+                        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                            throw WebImageError.downloadFailed(http.statusCode)
+                        }
+                        let saved = try saveDroppedImage(data, name: response.suggestedFilename ?? url.lastPathComponent)
+                        files.append(saved)
+                        source.imageURL = url.absoluteString
+                        sources[saved] = source
+                    }
+                } catch { failures.append(error.localizedDescription) }
+            }
+            if !files.isEmpty { await importURLs(files, sources: sources) }
+            if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
+            if files.isEmpty { status = "No images imported" }
+        }
     }
 
-    /// Remote image URLs (dragged links): downloaded into the Documents
-    /// download folder, then imported.
-    func importWebImages(urls: [URL]) {
-        Task {
-            var saved: [URL] = []
-            for url in urls {
-                status = "Downloading \(url.lastPathComponent.isEmpty ? "image" : url.lastPathComponent)…"
-                do {
-                    let (data, response) = try await URLSession.shared.data(from: url)
-                    // Dragging a page link would hand us HTML — only accept
-                    // actual image payloads (nil MIME passes for lax servers).
-                    if let mime = response.mimeType?.lowercased(), !mime.hasPrefix("image/") {
-                        errorMessage = "Not an image (\(mime)) — dropped links must point at an image."
-                        continue
-                    }
-                    let ext = UTType(mimeType: response.mimeType ?? "")?.preferredFilenameExtension
-                        ?? (url.pathExtension.isEmpty ? "png" : url.pathExtension)
-                    let base = Self.dropSafeName(url.lastPathComponent) ?? "Image \(saved.count + 1)"
-                    let destination = uniqueDownloadURL(base: base, ext: ext)
-                    try data.write(to: destination)
-                    saved.append(destination)
-                } catch {
-                    errorMessage = "Couldn't download \(url.absoluteString): \(error.localizedDescription)"
-                }
+    private enum WebImageError: LocalizedError {
+        case notAnImage, downloadFailed(Int)
+        var errorDescription: String? {
+            switch self {
+            case .notAnImage: "The dropped content isn't a readable image. Drag an image or a link directly to an image."
+            case .downloadFailed(let code): "The image server returned HTTP \(code)."
             }
-            guard !saved.isEmpty else { return }
-            await importURLs(saved)
         }
+    }
+
+    private func saveDroppedImage(_ data: Data, name: String?) throws -> URL {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              let identifier = CGImageSourceGetType(source),
+              let type = UTType(identifier as String),
+              let ext = type.preferredFilenameExtension else { throw WebImageError.notAnImage }
+        // Keep the original encoding, including animation in GIF/WebP. TIFF
+        // from browser pasteboards must never be written with a .png suffix.
+        let base = Self.dropSafeName(name) ?? "Image \(UUID().uuidString.prefix(8))"
+        let destination = uniqueDownloadURL(base: base, ext: ext)
+        try data.write(to: destination, options: .atomic)
+        return destination
     }
 
     private static func dropSafeName(_ raw: String?) -> String? {
@@ -495,7 +538,7 @@ final class LibraryModel {
         return base.isEmpty ? nil : base
     }
 
-    func importURLs(_ urls: [URL], into folder: UUID? = nil, forceCopy: Bool = false) async {
+    func importURLs(_ urls: [URL], into folder: UUID? = nil, forceCopy: Bool = false, sources: [URL: BrowserImageSource] = [:]) async {
         guard !isImporting else { return }
         isImporting = true
         importProgress = 0
@@ -521,7 +564,12 @@ final class LibraryModel {
             do {
                 switch try await repository.importFile(url, folderID: folderID,
                     reference: forceCopy ? false : automationSettings.referencesOnImport) {
-                case .imported(let asset):
+                case .imported(var asset):
+                    if let source = sources[url] {
+                        asset.sourceImageURL = source.imageURL
+                        asset.sourcePageURL = source.pageURL
+                        try await repository.update(asset)
+                    }
                     withAnimation(.spring(duration: 0.35, bounce: 0.12)) {
                         assets.insert(asset, at: 0)
                     }
@@ -536,6 +584,12 @@ final class LibraryModel {
                     } else { repaired += 1 }
                     if firstID == nil { firstID = existing.id }
                 case .duplicate(let existing):
+                    if let source = sources[url], (existing.sourceImageURL == nil && source.imageURL != nil) || (existing.sourcePageURL == nil && source.pageURL != nil) {
+                        mutate(existing.id) {
+                            if $0.sourceImageURL == nil { $0.sourceImageURL = source.imageURL }
+                            if $0.sourcePageURL == nil { $0.sourcePageURL = source.pageURL }
+                        }
+                    }
                     if existing.isTrashed {
                         mutate(existing.id) { $0.isTrashed = false }
                         restored += 1
@@ -555,6 +609,23 @@ final class LibraryModel {
         if files.isEmpty { status = "No files found to import." }
         if !failures.isEmpty {
             errorMessage = "\(failures.count) files could not be imported.\n\n" + failures.prefix(5).joined(separator: "\n")
+        }
+    }
+
+    func reorderAssets(_ ids: [UUID], before target: UUID) {
+        guard sort == .custom else { return }
+        let selected = Set(ids)
+        let stacks = Set(assets.filter { selected.contains($0.id) }.compactMap(\.stackID))
+        let expanded = Set(assets.filter { selected.contains($0.id) || $0.stackID.map { stacks.contains($0) } == true }.map(\.id))
+        let all = AssetOrder.normalized(customOrder, available: assets.sorted { $0.added > $1.added }.map(\.id))
+        let reordered = AssetOrder.moving(expanded, before: target, in: all)
+        guard reordered != all else { return }
+        customOrder = reordered
+        let previous = orderSaveTask
+        orderSaveTask = Task {
+            await previous?.value
+            do { try await repository.saveCustomOrder(reordered) }
+            catch { errorMessage = error.localizedDescription }
         }
     }
 
@@ -812,7 +883,7 @@ final class LibraryModel {
     }
 
     func suggestName(for asset: Asset) async throws -> String {
-        let result = try await analyzer.analyze(asset: asset, fileURL: repository.fileURL(for: asset), settings: automationSettings)
+        let result = try await analyzer.analyze(asset: asset, fileURL: repository.fileURL(for: asset), settings: automationSettings, thumbnailURL: repository.thumbnailURL(for: asset))
         try Task.checkCancellation()
         guard let name = AssetNameSuggestion.from(result) else { throw ProviderError.invalidResponse }
         return name
@@ -886,7 +957,7 @@ final class LibraryModel {
             organizingStatus = "Organizing \(analysisCompleted + 1) of \(analysisTotal) · \(asset.name)"
             organizingProgress = Double(analysisCompleted) / Double(max(analysisTotal, 1))
             do {
-                let result = try await analyzer.analyze(asset: asset, fileURL: repository.fileURL(for: asset), settings: automationSettings)
+                let result = try await analyzer.analyze(asset: asset, fileURL: repository.fileURL(for: asset), settings: automationSettings, thumbnailURL: repository.thumbnailURL(for: asset))
                 try Task.checkCancellation()
                 if let latest = assets.first(where: { $0.id == id }), !latest.isTrashed {
                     mutate(id) { $0.apply(result) }
@@ -919,7 +990,11 @@ final class LibraryModel {
         status = organizingStatus
     }
 
-    func finishSaving() async { await saveTask?.value }
+    func finishSaving() async {
+        await saveTask?.value
+        await boardSaveTask?.value
+        await orderSaveTask?.value
+    }
 
     func prepareToQuit() async {
         cancelOrganization()
