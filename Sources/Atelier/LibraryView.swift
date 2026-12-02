@@ -764,6 +764,14 @@ struct LibraryView: View {
                 dropVeil
             }
         }
+        // Browser-flavored drops (bitmap, remote URL, Firefox plain-text)
+        // live at this level: the grid's file-URL dropDestination sits
+        // deeper and consumes Finder/internal drags first — each handler
+        // keeps the code path that is proven in production.
+        .onDrop(of: [UTType.image, .url, .text], delegate: WebDropDelegate(
+            onImage: { data, name in model.importDroppedImageData(data, suggestedName: name) },
+            onWebURLs: { urls in model.importWebImages(urls: urls) },
+            isTargeted: { isDropTarget = $0 }))
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: model.scope)
     }
 
@@ -881,22 +889,11 @@ struct LibraryView: View {
         .id(model.scope)
         .transition(.opacity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onDrop(of: [UTType.fileURL, .image, .url, .text], delegate: WebDropDelegate(
-            onFileURLs: { urls in Task { await model.importURLs(urls) } },
-            onImage: { data, name in model.importDroppedImageData(data, suggestedName: name) },
-            onWebURLs: { urls in model.importWebImages(urls: urls) },
-            routeURL: { url in
-                if url.isFileURL { Task { await model.importURLs([url]) } }
-                else { model.importWebImages(urls: [url]) }
-            },
-            routeText: { text in
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let url = URL(string: trimmed),
-                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                    model.importWebImages(urls: [url])
-                }
-            },
-            isTargeted: { isDropTarget = $0 }))
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !model.isImporting, !urls.isEmpty else { return false }
+            Task { await model.importURLs(urls) }
+            return true
+        } isTargeted: { isDropTarget = $0 }
     }
 
     private var assetListScroll: some View {
