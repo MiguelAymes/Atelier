@@ -731,6 +731,10 @@ struct LibraryView: View {
                                     }
                                     Divider()
                                     Button { model.export(asset) } label: { Label("Export Original…", systemImage: "square.and.arrow.up") }
+                                    Button {
+                                        NSWorkspace.shared.activateFileViewerSelecting([model.repository.fileURL(for: asset)])
+                                    } label: { Label("Reveal in Finder", systemImage: "folder") }
+                                        .help("Show the original file in Finder")
                                     Divider()
                                     Button(role: .destructive) {
                                         model.selectedIDs = [asset.id]
@@ -747,7 +751,6 @@ struct LibraryView: View {
                                     AssetDragging.provider(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id],
                                         fileURL: model.repository.fileURL(for: asset))
                                 }
-                                .contextMenu { assetMenu(asset) }
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("\(asset.name), \(asset.kind.label)\(model.selectedIDs.contains(asset.id) ? ", selected" : "")")
                                 .accessibilityAddTraits(.isButton)
