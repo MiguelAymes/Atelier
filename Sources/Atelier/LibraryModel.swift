@@ -152,7 +152,7 @@ final class LibraryModel {
         case .untagged: inScope = !asset.isTrashed && asset.tags.isEmpty
         case .trash: inScope = asset.isTrashed
         case .folder(let id): inScope = !asset.isTrashed && asset.folderIDs.contains(id)
-        case .tag(let tag): inScope = !asset.isTrashed && asset.tags.contains(tag)
+        case .tag(let tag): inScope = !asset.isTrashed && hasTag(asset, tag)
         case .category(let category): inScope = !asset.isTrashed && (asset.category ?? "Uncategorized") == category
         }
         return inScope && (query.isEmpty || asset.matches(query)) && matchesColorFilter(asset)
@@ -160,11 +160,17 @@ final class LibraryModel {
             && (reviewFilter == nil || (asset.reviewDecision ?? "unreviewed") == reviewFilter)
     }
 
+    /// Tags are matched case-insensitively everywhere they filter or count,
+    /// so "3D render" and "3d Render" read as one tag.
+    private func hasTag(_ asset: Asset, _ tag: String) -> Bool {
+        asset.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+    }
+
     private func matchesTagFilter(_ asset: Asset) -> Bool {
         guard !selectedTags.isEmpty else { return true }
         return tagMatchAll
-            ? selectedTags.allSatisfy { asset.tags.contains($0) }
-            : selectedTags.contains { asset.tags.contains($0) }
+            ? selectedTags.allSatisfy { hasTag(asset, $0) }
+            : selectedTags.contains { hasTag(asset, $0) }
     }
 
     /// Toggles a tag into the multi-tag filter.
@@ -220,7 +226,16 @@ final class LibraryModel {
         colorFilterGrayscale = false
     }
     var activeAssets: [Asset] { assets.filter { !$0.isTrashed } }
-    var tags: [String] { Array(Set(activeAssets.flatMap(\.tags))).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+    var tags: [String] {
+        // Case-insensitive fold: variants of one tag share a sidebar row,
+        // shown in the casing of the earliest asset that carried it.
+        var seen = Set<String>()
+        var folded: [String] = []
+        for tag in activeAssets.flatMap(\.tags) where seen.insert(tag.lowercased()).inserted {
+            folded.append(tag)
+        }
+        return folded.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
     var categories: [String] {
         let configured = automationSettings.validCategories
         let observed = Set(activeAssets.compactMap(\.category)).subtracting(configured).subtracting(["Uncategorized"]).sorted()
@@ -250,7 +265,7 @@ final class LibraryModel {
         case .untagged: activeAssets.filter { $0.tags.isEmpty }.count
         case .trash: assets.filter(\.isTrashed).count
         case .folder(let id): activeAssets.filter { $0.folderIDs.contains(id) }.count
-        case .tag(let tag): activeAssets.filter { $0.tags.contains(tag) }.count
+        case .tag(let tag): activeAssets.filter { hasTag($0, tag) }.count
         case .category(let category): activeAssets.filter { ($0.category ?? "Uncategorized") == category }.count
         }
     }
@@ -612,15 +627,18 @@ final class LibraryModel {
         }
     }
 
-    func reorderAssets(_ ids: [UUID], before target: UUID) {
+    func reorderAssets(_ ids: [UUID], before target: UUID, persist: Bool = true) {
         guard sort == .custom else { return }
         let selected = Set(ids)
         let stacks = Set(assets.filter { selected.contains($0.id) }.compactMap(\.stackID))
         let expanded = Set(assets.filter { selected.contains($0.id) || $0.stackID.map { stacks.contains($0) } == true }.map(\.id))
         let all = AssetOrder.normalized(customOrder, available: assets.sorted { $0.added > $1.added }.map(\.id))
         let reordered = AssetOrder.moving(expanded, before: target, in: all)
-        guard reordered != all else { return }
+        // Preview passes apply novel moves only (re-entering the same slot
+        // must not re-publish the grid); the committing drop always saves.
+        guard reordered != all || persist else { return }
         customOrder = reordered
+        guard persist else { return }
         let previous = orderSaveTask
         orderSaveTask = Task {
             await previous?.value

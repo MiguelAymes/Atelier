@@ -144,29 +144,19 @@ struct AssetInspector: View {
 
                 Divider()
 
-                // Organize: where it lives and how it's found.
-                VStack(alignment: .leading, spacing: 16) {
-                    categorySection
-                    ratingSection
-                    tagsSection
-                    foldersSection
-                }
-
-                Divider()
-
-                // Understand: generated and derived knowledge.
-                VStack(alignment: .leading, spacing: 16) {
-                    descriptionSection
-                    colorSection
-                }
+                // Filing: category, colors, description, tags, folders, rating.
+                categorySection
+                colorSection
+                descriptionSection
+                tagsSection
+                foldersSection
+                ratingSection
 
                 Divider()
 
                 // Provenance: where it came from, as filed.
-                VStack(alignment: .leading, spacing: 16) {
-                    SourceDetailsView(model: model, asset: asset).id(asset.id)
-                    fileDetailsSection
-                }
+                SourceDetailsView(model: model, asset: asset).id(asset.id)
+                fileDetailsSection
 
                 Divider()
 

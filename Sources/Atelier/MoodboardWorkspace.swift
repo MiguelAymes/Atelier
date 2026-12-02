@@ -89,6 +89,9 @@ struct MoodboardWorkspace: View {
                         .scaleEffect(canvasScale, anchor: .topLeading)
                         .frame(width: 1600 * canvasScale, height: 1000 * canvasScale, alignment: .topLeading)
                 }.background(.black.opacity(0.1))
+                // Clicking canvas or surround (anywhere a tile doesn't
+                // consume the tap) drops the selection handles.
+                .onTapGesture { selectedItem = nil }
                 if let item = board.items.first(where: { $0.id == selectedItem }) {
                     HStack {
                         if item.assetID != nil {

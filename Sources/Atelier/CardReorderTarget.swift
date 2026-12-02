@@ -2,11 +2,24 @@ import SwiftUI
 import AtelierCore
 
 private struct CardReorderDelegate: DropDelegate {
+    let model: LibraryModel
+    let assetID: UUID
     let enabled: Bool
     let onDrop: ([UUID]) -> Void
     let targeted: (Bool) -> Void
     func validateDrop(info: DropInfo) -> Bool { enabled && info.hasItemsConforming(to: [.atelierAssets]) }
-    func dropEntered(info: DropInfo) { if enabled { targeted(true) } }
+    func dropEntered(info: DropInfo) {
+        guard enabled else { return }
+        targeted(true)
+        // Live gap: move the dragged items (unsaved) the moment the drag
+        // crosses a card, so the space opens where the drop would land
+        // instead of everything snapping on release.
+        let ids = AssetDragging.peekPendingIDs()
+        guard !ids.isEmpty else { return }
+        withAnimation(.spring(duration: 0.28, bounce: 0.12)) {
+            model.reorderAssets(ids, before: assetID, persist: false)
+        }
+    }
     func dropExited(info: DropInfo) { targeted(false) }
     func dropUpdated(info: DropInfo) -> DropProposal? { enabled ? DropProposal(operation: .move) : nil }
     func performDrop(info: DropInfo) -> Bool {
@@ -31,7 +44,10 @@ struct CardReorderTarget: ViewModifier {
                 }
             }
             .onDrop(of: [.atelierAssets], delegate: CardReorderDelegate(
+                model: model,
+                assetID: assetID,
                 enabled: model.sort == .custom,
-                onDrop: { ids in model.reorderAssets(ids, before: assetID) }, targeted: { targeted = $0 }))
+                onDrop: { ids in model.reorderAssets(ids, before: assetID) },
+                targeted: { targeted = $0 }))
     }
 }

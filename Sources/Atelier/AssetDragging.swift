@@ -35,6 +35,10 @@ enum AssetDragging {
         defer { pendingIDs = [] }
         return pendingIDs
     }
+
+    /// Non-consuming read, for live reorder previews while the drag is
+    /// still in flight.
+    @MainActor static func peekPendingIDs() -> [UUID] { pendingIDs }
 }
 
 private final class FileURLCollector: @unchecked Sendable {
