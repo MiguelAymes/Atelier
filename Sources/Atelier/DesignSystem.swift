@@ -31,14 +31,19 @@ enum PanelMetrics {
 }
 
 /// The one text-field treatment for panel inputs — the search field's
-/// recipe, shared: panel-opposite fill, hairline border, continuous corners.
+/// recipe, shared: surface-opposite fill, hairline border, continuous
+/// corners. The default fill is `palette.canvas` (for sidebar-toned
+/// panels); canvas-backed surfaces pass their opposite explicitly.
 struct InspectorField: ViewModifier {
+    var fill: Color?
     @Environment(\.palette) private var palette
+
+    init(fill: Color? = nil) { self.fill = fill }
 
     func body(content: Content) -> some View {
         content
             .padding(10)
-            .background(palette.canvas, in: InspectorField.shape)
+            .background(fill ?? palette.canvas, in: InspectorField.shape)
             .overlay(InspectorField.shape.stroke(palette.line))
     }
 }
@@ -48,7 +53,7 @@ extension InspectorField {
 }
 
 extension View {
-    func inspectorField() -> some View { modifier(InspectorField()) }
+    func inspectorField(fill: Color? = nil) -> some View { modifier(InspectorField(fill: fill)) }
 }
 
 /// Pointer affordance for small borderless controls: a soft wash behind the

@@ -85,68 +85,77 @@ struct AutomationSettingsView: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Toggle("Automatically organize new imports", isOn: $draft.automaticOnImport)
-                    Toggle("Copy imported files into the library", isOn: Binding(
-                        get: { draft.copyImports ?? false },
-                        set: { draft.copyImports = $0 }
-                    ))
-                    Text("Off: imports reference the files where they are — nothing is duplicated, and deleting an asset never touches the original. On: files are copied into the library folder, so it stays self-contained.")
-                        .font(.system(size: 10)).foregroundStyle(palette.secondary).fixedSize(horizontal: false, vertical: true)
-                    ThumbnailStorageView(model: model)
-                    Picker("AI provider", selection: $draft.engine) {
-                        ForEach(AnalysisEngine.allCases, id: \.self) { Text($0.title).tag($0) }
+                    VStack(alignment: .leading, spacing: 10) {
+                        EyebrowLabel("IMPORT & STORAGE")
+                        Toggle("Automatically organize new imports", isOn: $draft.automaticOnImport)
+                        Toggle("Copy imported files into the library", isOn: Binding(
+                            get: { draft.copyImports ?? false },
+                            set: { draft.copyImports = $0 }
+                        ))
+                        Text("Off: imports reference the files where they are — nothing is duplicated, and deleting an asset never touches the original. On: files are copied into the library folder, so it stays self-contained.")
+                            .font(.system(size: 10)).foregroundStyle(palette.secondary).fixedSize(horizontal: false, vertical: true)
+                        ThumbnailStorageView(model: model)
                     }
-                    if draft.engine == .chatGPT { chatGPTControls }
-                    else if draft.engine.usesAPIKey { apiControls }
-                    else if draft.engine == .ollama { ollamaControls }
-                    else {
-                        Text("Apple Vision detects subjects and readable text. Descriptions are factual recognition summaries; custom instructions require a language model.")
-                            .font(.system(size: 11)).foregroundStyle(palette.secondary).lineSpacing(3)
+                    Divider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        EyebrowLabel("AI PROVIDER")
+                        Picker("AI provider", selection: $draft.engine) {
+                            ForEach(AnalysisEngine.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        if draft.engine == .chatGPT { chatGPTControls }
+                        else if draft.engine.usesAPIKey { apiControls }
+                        else if draft.engine == .ollama { ollamaControls }
+                        else {
+                            Text("Apple Vision detects subjects and readable text. Descriptions are factual recognition summaries; custom instructions require a language model.")
+                                .font(.system(size: 11)).foregroundStyle(palette.secondary).lineSpacing(3)
+                        }
+                        if !connectionStatus.isEmpty { Text(connectionStatus).font(.system(size: 11)).foregroundStyle(palette.secondary).textSelection(.enabled) }
                     }
-                    if !connectionStatus.isEmpty { Text(connectionStatus).font(.system(size: 11)).foregroundStyle(palette.secondary).textSelection(.enabled) }
-                    if draft.engine != .appleVision {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 18) {
+                        if draft.engine != .appleVision {
+                            VStack(alignment: .leading, spacing: 8) {
+                                EyebrowLabel("ORGANIZATION INSTRUCTIONS")
+                                TextEditor(text: $draft.customInstructions)
+                                    .font(.system(size: 12))
+                                    .scrollContentBackground(.hidden)
+                                    .frame(height: 100)
+                                    .inspectorField(fill: palette.sidebar)
+                                    .overlay(alignment: .topLeading) {
+                                        if draft.customInstructions.isEmpty {
+                                            Text("What should the model focus on?")
+                                                .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                                                .padding(.horizontal, 13).padding(.vertical, 11)
+                                                .allowsHitTesting(false)
+                                        }
+                                    }
+                            }
+                        }
                         VStack(alignment: .leading, spacing: 8) {
-                            EyebrowLabel("ORGANIZATION INSTRUCTIONS")
-                        TextEditor(text: $draft.customInstructions)
+                            EyebrowLabel("IMAGE NAMING INSTRUCTIONS")
+                            TextEditor(text: Binding(
+                                get: { draft.namingInstructions ?? "" },
+                                set: { draft.namingInstructions = $0 }
+                            ))
                             .font(.system(size: 12))
                             .scrollContentBackground(.hidden)
-                            .frame(height: 100)
-                            .padding(.horizontal, 7).padding(.vertical, 5)
-                            .background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
+                            .frame(height: 70)
+                            .inspectorField(fill: palette.sidebar)
                             .overlay(alignment: .topLeading) {
-                                if draft.customInstructions.isEmpty {
-                                    Text("What should the model focus on?")
+                                if (draft.namingInstructions ?? "").isEmpty {
+                                    Text("For example: Use 2–6 words, emphasizing the subject and style.")
                                         .font(.system(size: 12)).foregroundStyle(palette.secondary)
                                         .padding(.horizontal, 13).padding(.vertical, 11)
                                         .allowsHitTesting(false)
-                                    }
                                 }
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        EyebrowLabel("IMAGE NAMING INSTRUCTIONS")
-                        TextEditor(text: Binding(
-                            get: { draft.namingInstructions ?? "" },
-                            set: { draft.namingInstructions = $0 }
-                        ))
-                        .font(.system(size: 12))
-                        .scrollContentBackground(.hidden)
-                        .frame(height: 70)
-                        .padding(.horizontal, 7).padding(.vertical, 5)
-                        .background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
-                        .overlay(alignment: .topLeading) {
-                            if (draft.namingInstructions ?? "").isEmpty {
-                                Text("For example: Use 2–6 words, emphasizing the subject and style.")
-                                    .font(.system(size: 12)).foregroundStyle(palette.secondary)
-                                    .padding(.horizontal, 13).padding(.vertical, 11)
-                                    .allowsHitTesting(false)
                             }
+                            Text(draft.engine == .appleVision
+                                 ? "Built-in recognition suggests names from detected subjects. Naming instructions require a language model."
+                                 : "Used when you click Suggest with AI in an image’s inspector. The original filename stays the same.")
+                                .font(.system(size: 10)).foregroundStyle(palette.secondary)
                         }
-                        Text(draft.engine == .appleVision
-                             ? "Built-in recognition suggests names from detected subjects. Naming instructions require a language model."
-                             : "Used when you click Suggest with AI in an image’s inspector. The original filename stays the same.")
-                            .font(.system(size: 10)).foregroundStyle(palette.secondary)
                     }
+                    Divider()
                     VStack(alignment: .leading, spacing: 10) {
                         EyebrowLabel("APPEARANCE")
                         Picker("Color theme", selection: Binding(get: { draft.colorSchemeName ?? "system" }, set: { draft.colorSchemeName = $0 })) {
@@ -171,6 +180,7 @@ struct AutomationSettingsView: View {
                             selection: $draft.textHex
                         )
                     }
+                    Divider()
                     VStack(alignment: .leading, spacing: 8) {
                         EyebrowLabel("CATEGORIES · RENAME, DRAG, DELETE")
                         ForEach($categoryRows) { $row in
@@ -187,11 +197,13 @@ struct AutomationSettingsView: View {
                                 .help("Delete category")
                                 .accessibilityLabel("Delete category \(row.name)")
                             }
-                            .padding(7).background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
+                            .padding(7).background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                             .onDrag { NSItemProvider(object: row.id.uuidString as NSString) }
                             .onDrop(of: [.text], delegate: CategoryReorderDelegate(itemID: row.id, rows: $categoryRows))
                         }
-                        HStack { TextField("Add a category", text: $newCategory).textFieldStyle(.roundedBorder)
+                        HStack {
+                            TextField("Add a category", text: $newCategory)
+                                .textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
                             Button("Add") {
                                 let value = newCategory.trimmingCharacters(in: .whitespacesAndNewlines)
                                 guard !value.isEmpty else { return }
@@ -200,7 +212,8 @@ struct AutomationSettingsView: View {
                                 } else {
                                     categoryRows.append(CategoryRow(name: value, original: nil)); newCategory = ""; categoryNotice = ""
                                 }
-                            } }
+                            }
+                        }
                         if !categoryNotice.isEmpty {
                             Text(categoryNotice).font(.system(size: 10)).foregroundStyle(.red)
                         }
@@ -293,7 +306,7 @@ struct AutomationSettingsView: View {
                 .font(.system(size: 11)).foregroundStyle(palette.secondary)
             HStack {
                 TextField("Model from your ChatGPT catalog", text: Binding(get: { draft.chatGPTModel ?? "" }, set: { draft.chatGPTModel = $0 }))
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
                 if !remoteModels.isEmpty {
                     Menu("Models") { ForEach(remoteModels) { item in Button(item.name) { draft.chatGPTModel = item.id } } }
                 }
@@ -310,22 +323,22 @@ struct AutomationSettingsView: View {
     private var apiControls: some View {
         VStack(alignment: .leading, spacing: 12) {
             if draft.engine == .compatible {
-                TextField("API base URL, for example https://your-provider.example/v1", text: connection.baseURL).textFieldStyle(.roundedBorder)
+                TextField("API base URL, for example https://your-provider.example/v1", text: connection.baseURL).textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
             }
             HStack {
                 SecureField(hasSavedKey ? "API key saved in Keychain · leave blank to keep" : "API key", text: $apiKey)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
                 if hasSavedKey { Button("Remove key") { removeKey() } }
             }
             HStack {
-                TextField("Image-capable model ID", text: connection.model).textFieldStyle(.roundedBorder)
+                TextField("Image-capable model ID", text: connection.model).textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
                 if !remoteModels.isEmpty {
                     Menu("Models") { ForEach(remoteModels) { item in Button(item.name) { var value = connection.wrappedValue; value.model = item.id; connection.wrappedValue = value } } }
                 }
                 Button(checking ? "Checking…" : "Check connection") { checkAPIConnection() }.disabled(checking)
             }
             if draft.engine == .anthropic {
-                TextField("Workspace ID, if your key requires one", text: connection.workspaceID).textFieldStyle(.roundedBorder)
+                TextField("Workspace ID, if your key requires one", text: connection.workspaceID).textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
             }
             Toggle("Allow image previews and instructions to be sent to \(destinationName)", isOn: uploadsAllowed).font(.system(size: 11))
             Text("API keys are stored in macOS Keychain. Requests use your provider’s API account and may incur API charges. The connection check lists models without uploading images.")
@@ -348,7 +361,7 @@ struct AutomationSettingsView: View {
     private var ollamaControls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                TextField("Vision model", text: $draft.model).textFieldStyle(.roundedBorder)
+                TextField("Vision model", text: $draft.model).textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
                 if !installedModels.isEmpty { Menu("Installed") { ForEach(installedModels, id: \.self) { name in Button(name) { draft.model = name; connectionStatus = "" } } } }
                 Button(checking ? "Checking…" : "Check model") { checkOllama() }.disabled(checking)
             }

@@ -11,6 +11,7 @@ struct MoodboardCreationView: View {
     let model: LibraryModel
     let request: MoodboardCreationRequest
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.palette) private var palette
     @State private var name: String
 
     init(model: LibraryModel, request: MoodboardCreationRequest) {
@@ -22,7 +23,8 @@ struct MoodboardCreationView: View {
         VStack(alignment: .leading, spacing: 18) {
             Text("New moodboard").font(.title2)
             Text("\(request.imageIDs.count) images will be arranged automatically.").foregroundStyle(.secondary)
-            TextField("Moodboard name", text: $name).textFieldStyle(.roundedBorder)
+            TextField("Moodboard name", text: $name)
+                .textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }

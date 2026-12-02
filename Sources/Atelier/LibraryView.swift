@@ -310,7 +310,7 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 20) {
                 Label("New folder", systemImage: "folder.badge.plus").font(.title2.weight(.medium))
                 Text("A home for a project, a style, or a passing obsession.").foregroundStyle(.secondary)
-                TextField("Folder name", text: $folderName).textFieldStyle(.roundedBorder)
+                TextField("Folder name", text: $folderName).textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
                     .onSubmit { createFolder() }
                 HStack {
                     Spacer()
@@ -1008,7 +1008,7 @@ struct LibraryView: View {
     private var saveSmartFolderSheet: some View {
         VStack(spacing: 14) {
             Text("Save Smart Folder").font(.system(size: 16, weight: .medium))
-            TextField("Name", text: $saveSmartFolderName).textFieldStyle(.roundedBorder)
+            TextField("Name", text: $saveSmartFolderName).textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
             Text("Snapshots the current search, tags, type, color, and rating filters into the sidebar.")
                 .font(.system(size: 10)).foregroundStyle(palette.secondary)
             HStack {
@@ -1025,7 +1025,7 @@ struct LibraryView: View {
     private var batchRenameSheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Batch Rename").font(.system(size: 16, weight: .medium))
-            TextField("Pattern", text: $renamePattern).textFieldStyle(.roundedBorder)
+            TextField("Pattern", text: $renamePattern).textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
             HStack(spacing: 6) {
                 ForEach(LibraryModel.renameTokens, id: \.0) { token, description in
                     Button(token) { renamePattern += token }
