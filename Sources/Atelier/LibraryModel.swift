@@ -426,43 +426,59 @@ final class LibraryModel {
 
     // MARK: Browser drops
 
-    /// Image bitmap dragged straight from a browser page: written to a temp
-    /// file and imported as a MANAGED copy (there is no durable source file
-    /// to reference).
-    func importDroppedImageData(_ data: Data, suggestedName: String?) {
-        let base = Self.dropSafeName(suggestedName) ?? "Image \(Date().formatted(.dateTime.year().month().day().hour().minute().second()))"
-        let temp = FileManager.default.temporaryDirectory
-            .appendingPathComponent(base).appendingPathExtension("png")
-        do { try data.write(to: temp) } catch { errorMessage = error.localizedDescription; return }
-        Task {
-            await importURLs([temp], forceCopy: true)
-            try? FileManager.default.removeItem(at: temp)
-        }
+    /// Where browser-sourced content lands: a durable, user-visible folder,
+    /// so imported entries can reference real files instead of copies that
+    /// die with a temp directory.
+    var downloadsFolder: URL {
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Atelier Downloads")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
     }
 
-    /// Remote image URLs (dragged links): downloaded, then imported as
-    /// managed copies.
+    /// A non-clobbering path in the downloads folder for the given name.
+    private func uniqueDownloadURL(base: String, ext: String) -> URL {
+        let fm = FileManager.default
+        var candidate = downloadsFolder.appendingPathComponent(base).appendingPathExtension(ext)
+        var counter = 2
+        while fm.fileExists(atPath: candidate.path) {
+            candidate = downloadsFolder.appendingPathComponent("\(base) \(counter)").appendingPathExtension(ext)
+            counter += 1
+        }
+        return candidate
+    }
+
+    /// Image bitmap dragged straight from a browser page: saved into the
+    /// Documents download folder and imported (referenced by default).
+    func importDroppedImageData(_ data: Data, suggestedName: String?) {
+        let stamp = Date().formatted(.dateTime.year().month().day().hour().minute().second())
+        let base = Self.dropSafeName(suggestedName) ?? "Image \(stamp)"
+        let destination = uniqueDownloadURL(base: base, ext: "png")
+        do { try data.write(to: destination) } catch { errorMessage = error.localizedDescription; return }
+        Task { await importURLs([destination]) }
+    }
+
+    /// Remote image URLs (dragged links): downloaded into the Documents
+    /// download folder, then imported.
     func importWebImages(urls: [URL]) {
         Task {
-            var temps: [URL] = []
+            var saved: [URL] = []
             for url in urls {
                 status = "Downloading \(url.lastPathComponent.isEmpty ? "image" : url.lastPathComponent)…"
                 do {
                     let (data, response) = try await URLSession.shared.data(from: url)
                     let ext = UTType(mimeType: response.mimeType ?? "")?.preferredFilenameExtension
                         ?? (url.pathExtension.isEmpty ? "png" : url.pathExtension)
-                    let base = Self.dropSafeName(url.lastPathComponent) ?? "Image \(temps.count + 1)"
-                    let temp = FileManager.default.temporaryDirectory
-                        .appendingPathComponent(base).appendingPathExtension(ext)
-                    try data.write(to: temp)
-                    temps.append(temp)
+                    let base = Self.dropSafeName(url.lastPathComponent) ?? "Image \(saved.count + 1)"
+                    let destination = uniqueDownloadURL(base: base, ext: ext)
+                    try data.write(to: destination)
+                    saved.append(destination)
                 } catch {
                     errorMessage = "Couldn't download \(url.absoluteString): \(error.localizedDescription)"
                 }
             }
-            guard !temps.isEmpty else { return }
-            await importURLs(temps, forceCopy: true)
-            temps.forEach { try? FileManager.default.removeItem(at: $0) }
+            guard !saved.isEmpty else { return }
+            await importURLs(saved)
         }
     }
 

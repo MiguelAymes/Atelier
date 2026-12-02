@@ -72,18 +72,25 @@ struct WebDropDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         isTargeted(false)
         var handled = false
-        for provider in info.itemProviders(for: [UTType.fileURL]) {
-            Self.loadURL(provider) { url in onFileURLs([url]) }
-            handled = true
-        }
-        for provider in info.itemProviders(for: [UTType.image]) where !handled {
-            Self.loadBitmap(provider) { onImage($0, provider.suggestedName) }
-            handled = true
-        }
-        for provider in info.itemProviders(for: [UTType.url]) where !handled {
-            Self.loadURL(provider) { url in
-                if url.isFileURL { onFileURLs([url]) } else { onWebURLs([url]) }
-            }
+        // Route on the providers' REGISTERED identifiers, not conformance
+        // queries — abstract .image lookups missed real tiff/png offers.
+        // DropInfo only offers typed queries, so ask for the concrete types
+        // browsers actually register and de-duplicate the union.
+        var seen = Set<ObjectIdentifier>()
+        let providers = [UTType.fileURL, .png, .tiff, .jpeg, .url, .text]
+            .flatMap { info.itemProviders(for: [$0]) }
+            .filter { seen.insert(ObjectIdentifier($0)).inserted }
+        for provider in providers {
+            let types = provider.registeredTypeIdentifiers
+            if types.contains(UTType.fileURL.identifier) {
+                Self.loadURL(provider) { url in onFileURLs([url]) }
+            } else if types.contains(where: { UTType($0)?.conforms(to: .image) == true }) {
+                Self.loadBitmap(provider) { onImage($0, provider.suggestedName) }
+            } else if types.contains(UTType.url.identifier) {
+                Self.loadURL(provider) { url in
+                    if url.isFileURL { onFileURLs([url]) } else { onWebURLs([url]) }
+                }
+            } else { continue }
             handled = true
         }
         return handled
