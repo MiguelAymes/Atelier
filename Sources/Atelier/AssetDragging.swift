@@ -6,36 +6,48 @@ extension UTType {
     static let atelierAssets = UTType(exportedAs: "com.aymes.atelier.assets")
 }
 
-/// Dragging a card within the app carries JSON-encoded asset ids (dragging a
-/// selected card drags the whole selection). Finder export stays on the
-/// context menu's Export Original.
+/// Dragging a selected card carries the whole selection for in-app filing.
+/// The grabbed card's file URL is also available for Finder drops.
 enum AssetDragging {
-    /// One provider, two representations: internal ids for folders and tags,
-    /// and the managed file URL so the same drag exports when dropped in
-    /// Finder.
-    ///
-    /// The ids representation uses `.all`: `.ownProcess` is flaky on macOS —
-    /// the payload frequently never reaches the drop target's pasteboard, so
-    /// internal drops silently did nothing. Nothing leaks in practice: the
-    /// type identifier is app-specific and the payload is a UUID array.
-    static func provider(ids: [UUID], fileURL: URL? = nil) -> NSItemProvider {
-        if let fileURL {
-            // Eager file-URL registration: NSItemProvider(contentsOf:)
-            // attaches file CONTENTS, which the drop side never matches.
-            // The item-init registers the URL itself, synchronously — no
-            // lazy load callbacks to assert, deadlock, or wait on.
-            let provider = NSItemProvider(item: fileURL as NSURL, typeIdentifier: UTType.fileURL.identifier)
-            provider.suggestedName = ids.count == 1 ? "1 asset" : "\(ids.count) assets"
-            return provider
-        }
-        let provider = NSItemProvider()
-        provider.suggestedName = ids.count == 1 ? "1 asset" : "\(ids.count) assets"
+    /// SwiftUI's source and target run in this process. Keep the IDs on the
+    /// main actor so the target can use them without loading a provider item:
+    /// NSItemProvider invokes load completions on a background queue, where
+    /// Swift's actor check has repeatedly crashed this app.
+    @MainActor private static var pendingIDs: [UUID] = []
+
+    /// Register both types eagerly so sidebar rows and Finder can recognize
+    /// the drag. The custom item is a marker; its IDs are read above.
+    @MainActor static func provider(ids: [UUID], fileURL: URL? = nil) -> NSItemProvider {
+        pendingIDs = ids
         let data = (try? JSONEncoder().encode(ids)) ?? Data()
-        provider.registerDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier, visibility: .all) { completion in
-            DispatchQueue.main.async { completion(data, nil) }
-            return nil
+        let provider = NSItemProvider(item: data as NSData, typeIdentifier: UTType.atelierAssets.identifier)
+        provider.suggestedName = ids.count == 1 ? "1 asset" : "\(ids.count) assets"
+        if let fileURL {
+            provider.registerObject(fileURL as NSURL, visibility: .all)
         }
         return provider
+    }
+
+    @MainActor static func takePendingIDs() -> [UUID] {
+        defer { pendingIDs = [] }
+        return pendingIDs
+    }
+}
+
+private final class FileURLCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [URL] = []
+
+    func append(_ url: URL) {
+        lock.lock()
+        stored.append(url)
+        lock.unlock()
+    }
+
+    var urls: [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
     }
 }
 
@@ -50,34 +62,23 @@ struct AssetDropDelegate: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { true }
 
-    /// Nonisolated so the load completion literal carries no actor isolation
-    /// (see the note on AssetDragging.registerIDPayload).
-    nonisolated private static func loadAssetIDs(_ provider: NSItemProvider, deliver: @escaping ([UUID]) -> Void) {
-        // unchecked rebind: deliver is only ever invoked on the main queue
-        // (the hop below), which is where its closure was formed.
-        nonisolated(unsafe) let deliver = deliver
-        provider.loadDataRepresentation(forTypeIdentifier: UTType.atelierAssets.identifier) { data, _ in
-            guard let data, let ids = try? JSONDecoder().decode([UUID].self, from: data), !ids.isEmpty else { return }
-            DispatchQueue.main.async { deliver(ids) }
-        }
-    }
-
     func dropEntered(info: DropInfo) { onTargeted?(true) }
 
     func dropExited(info: DropInfo) { onTargeted?(false) }
 
     func performDrop(info: DropInfo) -> Bool {
         onTargeted?(false)
-        // File URLs first: internal card drags attach their file eagerly,
-        // so this path has no lazy data loading to wait on. Handlers
-        // resolve known URLs back to assets; foreign ones import.
+        // Prefer internal IDs: a selected card may represent multiple assets.
+        if !info.itemProviders(for: [UTType.atelierAssets]).isEmpty {
+            let ids = AssetDragging.takePendingIDs()
+            guard !ids.isEmpty else { return false }
+            onAssets(ids)
+            return true
+        }
+        // Finder URLs have no internal IDs. Folder rows can import them.
         let providers = info.itemProviders(for: [.fileURL])
         if !providers.isEmpty {
             return loadFileURLs(providers)
-        }
-        if let provider = info.itemProviders(for: [UTType.atelierAssets]).first {
-            Self.loadAssetIDs(provider, deliver: onAssets)
-            return true
         }
         return false
     }
@@ -85,20 +86,17 @@ struct AssetDropDelegate: DropDelegate {
     private func loadFileURLs(_ providers: [NSItemProvider]) -> Bool {
         guard !providers.isEmpty else { return false }
         let group = DispatchGroup()
-        var urls: [URL] = []
-        let lock = NSLock()
+        let collector = FileURLCollector()
         for provider in providers {
             group.enter()
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                if let url {
-                    lock.lock(); urls.append(url); lock.unlock()
-                }
+                if let url { collector.append(url) }
                 group.leave()
             }
         }
         group.notify(queue: .main) {
-            guard !urls.isEmpty else { return }
-            onImportURLs(urls)
+            let urls = collector.urls
+            if !urls.isEmpty { onImportURLs(urls) }
         }
         return true
     }

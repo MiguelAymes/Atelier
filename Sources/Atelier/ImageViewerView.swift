@@ -5,32 +5,70 @@ import SwiftUI
 struct ImageViewerView: View {
     let url: URL
     let title: String
+    let position: Int
+    let total: Int
     var onClose: () -> Void
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: NSImage?
+    @State private var zoomRequest = ZoomRequest(mode: .fit)
+    @State private var entranceScale: CGFloat = 0.88
+
+    init(url: URL, thumbnailURL: URL, title: String, position: Int, total: Int, onClose: @escaping () -> Void) {
+        self.url = url
+        self.title = title
+        self.position = position
+        self.total = total
+        self.onClose = onClose
+        _image = State(initialValue: NSImage(contentsOf: thumbnailURL))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(title).font(.headline).foregroundStyle(.white.opacity(0.92)).lineLimit(1)
                 Spacer()
+                Text("\(position) / \(total)")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .accessibilityLabel("Image \(position) of \(total)")
+                    .padding(.trailing, 12)
+                Button("Fit") { zoomRequest = ZoomRequest(mode: .fit) }
+                    .help("Fit image in window")
+                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
+                Button("Actual Size") { zoomRequest = ZoomRequest(mode: .actual) }
+                    .help("Show image at its original pixel size")
+                    .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
                 Button("Done") { onClose() }.keyboardShortcut(.cancelAction)
                     .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
             }.padding(16)
-            ZoomableImage(image: image)
+            ZoomableImage(image: image, zoomRequest: zoomRequest)
                 .frame(minWidth: 720, minHeight: 440)
+                .scaleEffect(entranceScale)
         }
-        // Letterbox: near-black with 10% transparency, per the viewer spec.
-        .background(Color.black.opacity(0.9))
-        .task { image = NSImage(contentsOf: url) }
+        .task {
+            image = NSImage(contentsOf: url) ?? image
+            if reduceMotion {
+                entranceScale = 1
+            } else {
+                withAnimation(.spring(duration: 0.32, bounce: 0.12)) { entranceScale = 1 }
+            }
+        }
         .dragToDismiss(onClose)
     }
 }
 
+struct ZoomRequest: Equatable {
+    enum Mode: Equatable { case fit, actual }
+    let id = UUID()
+    let mode: Mode
+}
+
 struct ZoomableImage: View {
     let image: NSImage?
+    let zoomRequest: ZoomRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scale: CGFloat = 1
     @State private var baseScale: CGFloat = 1
@@ -49,6 +87,7 @@ struct ZoomableImage: View {
                     }
                 }
                 .frame(width: geo.size.width * scale, height: geo.size.height * scale)
+                .frame(minWidth: geo.size.width, minHeight: geo.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
@@ -59,7 +98,7 @@ struct ZoomableImage: View {
                     .gesture(
                         MagnificationGesture()
                             .onChanged { value in
-                                let next = min(max(baseScale * value, 1), 6)
+                                let next = min(max(baseScale * value, 0.05), max(8, baseScale))
                                 if next == 1 && scale > 1 { panResetID = UUID() }
                                 scale = next
                             }
@@ -70,6 +109,29 @@ struct ZoomableImage: View {
                         if reduceMotion { reset() } else { withAnimation(.spring(duration: 0.3, bounce: 0.15), reset) }
                     }
             }
+            .onChange(of: zoomRequest) { _, request in applyZoom(request, in: geo.size) }
+            .onChange(of: image != nil) { _, loaded in
+                if loaded && zoomRequest.mode == .actual { applyZoom(zoomRequest, in: geo.size) }
+            }
         }
+    }
+
+    private func applyZoom(_ request: ZoomRequest, in size: CGSize) {
+        let next: CGFloat
+        switch request.mode {
+        case .fit: next = 1
+        case .actual:
+            guard let image else { return }
+            let width = CGFloat(image.representations.first?.pixelsWide ?? Int(image.size.width))
+            let height = CGFloat(image.representations.first?.pixelsHigh ?? Int(image.size.height))
+            guard width > 0, height > 0 else { return }
+            // Image dimensions are pixels; SwiftUI geometry is in points.
+            // One image pixel should occupy one display pixel.
+            let backingScale = NSApp.keyWindow?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
+            let fit = min(size.width / (width / backingScale), size.height / (height / backingScale))
+            next = max(0.05, 1 / fit)
+        }
+        let apply = { scale = next; baseScale = next; panResetID = UUID() }
+        if reduceMotion { apply() } else { withAnimation(.easeInOut(duration: 0.2), apply) }
     }
 }

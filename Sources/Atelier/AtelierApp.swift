@@ -7,6 +7,21 @@ struct AtelierApp: App {
     @State private var model: LibraryModel?
     @State private var startupError: String?
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    private let startupSettings = AtelierApp.readStartupSettings()
+
+    private static func libraryRoot() -> URL {
+        if let override = ProcessInfo.processInfo.environment["ATELIER_LIBRARY_PATH"] {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Atelier/Library", isDirectory: true)
+    }
+
+    private static func readStartupSettings() -> AutomationSettings? {
+        let url = libraryRoot().appendingPathComponent("Automation.json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(AutomationSettings.self, from: data)
+    }
 
     var body: some Scene {
         WindowGroup("Atelier") {
@@ -16,20 +31,22 @@ struct AtelierApp: App {
                     ContentUnavailableView {
                         Label("The library couldn’t open", systemImage: "externaldrive.badge.exclamationmark")
                     } description: { Text(startupError).textSelection(.enabled) }
-                } else { ProgressView("Opening your library…").frame(maxWidth: .infinity, maxHeight: .infinity) }
+                } else {
+                    ProgressView("Opening your library…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Palette(settings: startupSettings,
+                            systemDark: UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark").canvas)
+                        .preferredColorScheme(startupSettings?.colorScheme)
+                }
             }
             .frame(minWidth: 980, minHeight: 640)
             .task {
                 guard model == nil && startupError == nil else { return }
                 do {
-                    let override = ProcessInfo.processInfo.environment["ATELIER_LIBRARY_PATH"]
-                    let root = override.map { URL(fileURLWithPath: $0, isDirectory: true) }
-                        ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                            .appendingPathComponent("Atelier/Library", isDirectory: true)
-                    let model = LibraryModel(repository: try LibraryRepository(root: root))
+                    let model = LibraryModel(repository: try LibraryRepository(root: Self.libraryRoot()))
+                    await model.load()
                     self.model = model
                     delegate.model = model
-                    await model.load()
                 } catch { startupError = error.localizedDescription }
             }
         }

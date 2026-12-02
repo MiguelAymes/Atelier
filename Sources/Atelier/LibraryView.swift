@@ -119,7 +119,11 @@ struct ZoomMatch: ViewModifier {
 
     func body(content: Content) -> some View {
         if let namespace {
-            content.matchedGeometryEffect(id: id, in: namespace, isSource: !active)
+            if active {
+                content.hidden()
+            } else {
+                content.matchedGeometryEffect(id: id, in: namespace)
+            }
         } else {
             content
         }
@@ -177,10 +181,13 @@ struct LibraryView: View {
     @FocusState private var searchFocused: Bool
     @FocusState private var gridFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var filterPill
     @Namespace private var densityPill
+    @Namespace private var displayModePill
     @Namespace private var previewZoom
     @State private var marquee = MarqueeGestureState()
+    @State private var filterChipsWidth: CGFloat = 0
+    @State private var filterFrames: [String: CGRect] = [:]
+    @State private var pillModel = FilterPillModel()
     @State private var scrollPosition = ScrollPosition()
     @State private var autoscrollTask: Task<Void, Never>? = nil
     @State private var cardFrames: [UUID: CGRect] = [:]
@@ -197,10 +204,9 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 header
                 Divider()
-                if !activeFilterChips.isEmpty { filterChipsRow }
                 filters
                 selectionBar
-                grid
+                assetBrowser
                 footer
             }
             .frame(maxWidth: .infinity)
@@ -221,6 +227,9 @@ struct LibraryView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: palette)
         .quickLookPreview($model.previewURL)
         .overlay { floatingOverlays }
+        .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: model.previewImageAsset?.id)
+        .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: model.previewAnimatedAsset?.id)
+        .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: model.previewVideoAsset?.id)
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
                 ToastView(toast: toast, palette: palette) { model.toast = nil }
@@ -515,71 +524,12 @@ struct LibraryView: View {
         .padding(.horizontal, 28).padding(.top, 46).padding(.bottom, 23)
     }
 
-    private struct ActiveChip: Identifiable {
-        let id: String
-        let label: String
-        let symbol: String?
-        let swatch: Color?
-        let clear: () -> Void
-    }
-
-    private var activeFilterChips: [ActiveChip] {
-        var chips: [ActiveChip] = []
-        if case .tag(let tag) = model.scope {
-            chips.append(ActiveChip(id: "tag", label: tag, symbol: "tag", swatch: nil) { model.navigate(.all) })
-        }
-        if let hex = model.colorFilterHex {
-            chips.append(ActiveChip(id: "color", label: hex, symbol: nil, swatch: Color(hex: hex)) { model.clearColorFilter() })
-        }
-        if model.colorFilterGrayscale {
-            chips.append(ActiveChip(id: "gray", label: "Grayscale", symbol: "circle.lefthalf.filled", swatch: nil) { model.clearColorFilter() })
-        }
-        if let kind = model.kind {
-            chips.append(ActiveChip(id: "kind", label: kind == .image ? "Images" : kind.label + "s", symbol: kind.symbol, swatch: nil) { model.kind = nil })
-        }
-        return chips
-    }
-
-    private var filterChipsRow: some View {
-        HStack(spacing: 6) {
-            ForEach(activeFilterChips) { chip in
-                filterChip(chip)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 25).padding(.top, 12).padding(.bottom, 2)
-        .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
-    }
-
-    private func filterChip(_ chip: ActiveChip) -> some View {
-        HStack(spacing: 6) {
-            if let swatch = chip.swatch {
-                Circle().fill(swatch).frame(width: 9, height: 9).overlay(Circle().stroke(palette.line))
-            } else if let symbol = chip.symbol {
-                Image(systemName: symbol).font(.system(size: 9))
-            }
-            Text(chip.label).font(.system(size: 10)).lineLimit(1)
-            Button { chip.clear() } label: {
-                Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
-            }
-            .buttonStyle(PressScale()).foregroundStyle(palette.secondary)
-            .frame(width: 14, height: 14).contentShape(Rectangle())
-            .accessibilityLabel("Clear \(chip.label) filter")
-        }
-        .padding(.horizontal, 9).padding(.vertical, 4)
-        .background(palette.selected.opacity(0.6), in: Capsule())
-        .foregroundStyle(palette.ink)
-    }
 
     private var filters: some View {
-        HStack(spacing: 4) {
-            ColorFilterChip(model: model).padding(.trailing, 4)
-            filterButton("All", kind: nil)
-            ForEach([AssetKind.image, .video, .audio, .font, .document], id: \.self) { kind in
-                filterButton(kind == .image ? "Images" : kind == .audio ? "Audio" : kind.label + "s", kind: kind)
-            }
-            densityControl
-            Spacer(minLength: 8)
+        return HStack(spacing: 4) {
+            filterChipsContainer
+            if model.displayMode == .grid { densityControl }
+            displayModeControl
             Menu {
                 Picker("Sort by", selection: $model.sort) { ForEach(AssetSort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
             } label: { Image(systemName: "arrow.up.arrow.down").font(.system(size: 12)) }
@@ -589,7 +539,6 @@ struct LibraryView: View {
             }.buttonStyle(PressScale()).padding(.leading, 10).help("Toggle inspector · ⌥⌘I").accessibilityLabel("Toggle inspector")
         }
         .padding(.horizontal, 25).padding(.vertical, 15)
-        .animation(reduceMotion ? .spring(duration: 0.25, bounce: 0) : .spring(duration: 0.32, bounce: 0.25), value: model.kind)
     }
 
     /// A–Z rail for name-sorted libraries big enough to want one: jump to the
@@ -734,11 +683,12 @@ struct LibraryView: View {
         }
     }
 
-    private var grid: some View {
+    private var assetBrowser: some View {
         ZStack {
             if model.isLoading { ProgressView("Opening library…") }
             else if model.visibleAssets.isEmpty { emptyState }
-            else { gridScroll }
+            else if model.displayMode == .grid { gridScroll }
+            else { assetListScroll }
             if isDropTarget {
                 dropVeil
             }
@@ -762,11 +712,11 @@ struct LibraryView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
                         ForEach(model.visibleAssets) { asset in
                             AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query,
+                                analysisState: model.analysisState(for: asset),
                                 marqueeActive: marquee.start != nil,
                                 onCardFrame: { frame in
                                     guard cardFrames[asset.id] != frame else { return }
                                     cardFrames[asset.id] = frame
-                                    model.cardFrameCache[asset.id] = frame
                                 },
                                 zoomNamespace: previewZoom,
                                 zoomed: model.previewImageAsset?.id == asset.id || model.previewVideoAsset?.id == asset.id || model.previewAnimatedAsset?.id == asset.id)
@@ -858,6 +808,69 @@ struct LibraryView: View {
         } isTargeted: { isDropTarget = $0 }
     }
 
+    private var assetListScroll: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("NAME").frame(maxWidth: .infinity, alignment: .leading)
+                Text("CATEGORY").frame(width: 150, alignment: .leading)
+                Text("TYPE").frame(width: 86, alignment: .leading)
+                Text("SIZE").frame(width: 85, alignment: .trailing)
+                Text("ADDED").frame(width: 95, alignment: .trailing)
+            }
+            .font(.system(size: 9, weight: .semibold))
+            .tracking(1)
+            .foregroundStyle(palette.secondary)
+            .padding(.horizontal, 22).frame(height: 32)
+            Rectangle().fill(palette.line).frame(height: 1)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(model.visibleAssets) { asset in
+                        AssetListRow(asset: asset, repository: model.repository,
+                            selected: model.selectedIDs.contains(asset.id),
+                            thumbnailRevision: model.thumbnailRevision,
+                            analysisState: model.analysisState(for: asset),
+                            zoomNamespace: previewZoom,
+                            zoomed: model.previewImageAsset?.id == asset.id || model.previewAnimatedAsset?.id == asset.id || model.previewVideoAsset?.id == asset.id)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            model.selectedIDs = [asset.id]
+                            withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.preview(asset) }
+                        }
+                        .onTapGesture { model.select(asset); gridFocused = true }
+                        .onDrag {
+                            AssetDragging.provider(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id],
+                                fileURL: model.repository.fileURL(for: asset))
+                        }
+                        .contextMenu { assetMenu(asset) }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(asset.name), \(asset.kind.label)\(model.selectedIDs.contains(asset.id) ? ", selected" : "")")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { model.select(asset); gridFocused = true }
+                        .accessibilityAction(named: "Preview") { model.preview(asset) }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.bottom, 24)
+            }
+            .focusable().focused($gridFocused).focusEffectDisabled()
+            .onCommand(#selector(NSResponder.selectAll(_:))) { model.selectAllVisibleAssets() }
+            .onKeyPress(.space) { closePreviewOrPreview(); return .handled }
+            .onKeyPress(.return) { closePreviewOrPreview(); return .handled }
+            .onKeyPress(.escape) { model.selectedIDs = []; return .handled }
+            .onKeyPress(.rightArrow) { moveSelection(1); return .handled }
+            .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
+            .onKeyPress(.downArrow) { moveSelection(1); return .handled }
+            .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
+            .onTapGesture { if !model.selectedIDs.isEmpty { model.selectedIDs = [] } }
+        }
+        .id(model.scope)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !model.isImporting, !urls.isEmpty else { return false }
+            Task { await model.importURLs(urls) }
+            return true
+        } isTargeted: { isDropTarget = $0 }
+    }
+
     private var selectionBar: some View {
         HStack(spacing: 14) {
             Button("Select all") { model.selectAllVisibleAssets(); gridFocused = true }
@@ -908,18 +921,18 @@ struct LibraryView: View {
             Text(emptyTitle).font(.system(size: 29, weight: .regular, design: .serif)).tracking(-0.6)
             Text(emptyDescription).font(.system(size: 12)).foregroundStyle(palette.secondary)
                 .multilineTextAlignment(.center).lineSpacing(5).frame(maxWidth: 320)
-            if model.scope == .all && model.query.isEmpty && model.kind == nil {
+            if model.scope == .all && model.query.isEmpty && model.kind == nil && !model.colorFilterActive {
                 Button("Choose files to import") { model.chooseImport() }
                     .buttonStyle(.bordered).controlSize(.large).padding(.top, 6).disabled(model.isImporting)
                 Text("Or drop files and folders anywhere here").font(.system(size: 10)).foregroundStyle(palette.secondary)
-            } else if !model.query.isEmpty || model.kind != nil {
-                Button("Clear filters") { model.query = ""; model.kind = nil }.buttonStyle(.bordered)
+            } else if !model.query.isEmpty || model.kind != nil || model.colorFilterActive {
+                Button("Clear filters") { clearAllFilters() }.buttonStyle(.bordered)
             }
         }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptyTitle: String {
-        if !model.query.isEmpty || model.kind != nil { return "Nothing here just yet." }
+        if !model.query.isEmpty || model.kind != nil || model.colorFilterActive { return "Nothing here just yet." }
         switch model.scope {
         case .all: return "A home for your next idea."
         case .favorites: return "Keep the good ones close."
@@ -930,7 +943,7 @@ struct LibraryView: View {
     }
 
     private var emptyDescription: String {
-        if !model.query.isEmpty || model.kind != nil { return "Try a different search or clear your filters." }
+        if !model.query.isEmpty || model.kind != nil || model.colorFilterActive { return "Try a different search or clear your filters." }
         switch model.scope {
         case .all: return "Collect images, films, type, and little sparks of inspiration. Make them easy to find again."
         case .favorites: return "Tap the heart on an asset to keep it in this collection."
@@ -954,9 +967,11 @@ struct LibraryView: View {
                     Button { model.cancelOrganization() } label: { Image(systemName: "stop.circle").font(.system(size: 13)) }
                         .buttonStyle(PressScale()).help("Stop organization").accessibilityLabel("Stop organization")
                 }
-                Image(systemName: "square.grid.3x3").font(.system(size: 10)).foregroundStyle(palette.secondary)
-                Slider(value: $model.thumbnailSize, in: 130...280).frame(width: 80).controlSize(.mini)
-                    .accessibilityLabel("Thumbnail size")
+                if model.displayMode == .grid {
+                    Image(systemName: "square.grid.3x3").font(.system(size: 10)).foregroundStyle(palette.secondary)
+                    Slider(value: $model.thumbnailSize, in: 130...280).frame(width: 80).controlSize(.mini)
+                        .accessibilityLabel("Thumbnail size")
+                }
             }.padding(.horizontal, 26).frame(height: 43)
         }
     }
@@ -977,8 +992,11 @@ struct LibraryView: View {
         } else if model.presentCommandPalette {
             commandPaletteOverlay
         } else if let asset = model.previewImageAsset {
+            let position = imagePreviewPosition(for: asset)
             floatingPreview(asset.id, style: .bare) {
-                ImageViewerView(url: model.repository.fileURL(for: asset), title: asset.name,
+                ImageViewerView(url: model.repository.fileURL(for: asset),
+                    thumbnailURL: model.repository.thumbnailURL(for: asset), title: asset.name,
+                    position: position.position, total: position.total,
                     onClose: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewImageAsset = nil } })
                     .onDrag { AssetDragging.provider(ids: [asset.id], fileURL: model.repository.fileURL(for: asset)) }
                     .id(asset.id)
@@ -990,12 +1008,17 @@ struct LibraryView: View {
                     .id(asset.id)
             } dismiss: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewVideoAsset = nil } }
         } else if let asset = model.previewAnimatedAsset {
-            floatingPreview(asset.id) {
+            floatingPreview(asset.id, style: .bare) {
                 AnimatedImagePreviewView(url: model.repository.fileURL(for: asset), title: asset.name,
                     onClose: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewAnimatedAsset = nil } })
                     .id(asset.id)
             } dismiss: { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { model.previewAnimatedAsset = nil } }
         }
+    }
+
+    private func imagePreviewPosition(for asset: Asset) -> (position: Int, total: Int) {
+        let images = model.visibleAssets.filter { $0.kind == .image }
+        return ((images.firstIndex(where: { $0.id == asset.id }) ?? 0) + 1, images.count)
     }
 
     private var commandPaletteOverlay: some View {
@@ -1031,9 +1054,10 @@ struct LibraryView: View {
 
     private func floatingPreview(_ zoomID: UUID, style: PreviewStyle = .card, @ViewBuilder _ content: () -> some View, dismiss: @escaping () -> Void) -> some View {
         ZStack {
-            Rectangle().fill(.black.opacity(style == .bare ? 0.55 : 0.45)).ignoresSafeArea()
+            Rectangle().fill(.black.opacity(style == .bare ? 0.8 : 0.45)).ignoresSafeArea()
                 .onTapGesture(perform: dismiss)
                 .accessibilityLabel("Close preview")
+                .transition(.opacity)
             // Matched geometry drives the open/close morph; the explicit
             // scale transition is gone because composing it with the
             // geometry morph collapsed toward the top-leading corner.
@@ -1041,14 +1065,8 @@ struct LibraryView: View {
                 .modifier(PreviewPanelChrome(style: style, palette: palette))
                 .matchedGeometryEffect(id: zoomID, in: previewZoom)
                 .shadow(color: .black.opacity(0.35), radius: 30, y: 10)
-                .transition(.opacity)
         }
-        .onKeyPress(.leftArrow) { model.previewNeighbor(-1); return .handled }
-        .onKeyPress(.rightArrow) { model.previewNeighbor(1); return .handled }
-        .onKeyPress(.upArrow) { model.previewNeighbor(down: false); return .handled }
-        .onKeyPress(.downArrow) { model.previewNeighbor(down: true); return .handled }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.previewVideoAsset?.id)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: model.previewAnimatedAsset?.id)
+        .background { PreviewKeyboardMonitor(model: model) }
     }
 
     private enum Density: CaseIterable {
@@ -1089,29 +1107,122 @@ struct LibraryView: View {
         }
     }
 
-    private func filterButton(_ text: String, kind: AssetKind?) -> some View {
-        Button { model.kind = kind } label: {
-            Text(text).font(.system(size: 11, weight: model.kind == kind ? .medium : .regular))
-                .foregroundStyle(model.kind == kind ? palette.ink : palette.secondary)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background {
-                    // Tracking pill (after SwiftPieces' TrackingTabs): one
-                    // capsule matched across all tabs, so it slides and
-                    // stretches between their widths on a responsive spring.
-                    if model.kind == kind {
-                        Capsule().fill(palette.selected.opacity(0.7))
-                            .matchedGeometryEffect(id: "filterSelectionPill", in: filterPill)
-                    }
-                }
-        }.buttonStyle(PressScale())
-        // macOS buttons act on mouse-up; switch the filter on press-down so
-        // the pill responds to the click itself. The button action repeats
-        // the (identical) assignment on release — a no-op — and remains the
-        // keyboard and VoiceOver path.
-        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
-            guard model.kind != kind else { return }
+    /// Label of the currently active type filter, used to key the pill frame.
+    private var activeFilterKey: String {
+        switch model.kind {
+        case nil: return "all"
+        case .image: return "image"
+        case .video: return "video"
+        case .audio: return "audio"
+        case .font: return "font"
+        case .document: return "document"
+        }
+    }
+
+    private func selectFilter(_ kind: AssetKind?, key: String) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.16)) {
             model.kind = kind
-        })
+        }
+        // The pill is driven by an explicit display-timer spring: SwiftUI's
+        // implicit and transactional animation paths all proved skippable
+        // under rapid clicking (filmed teleporting with every mechanism).
+        pillModel.retarget(filterFrames[key], animated: !reduceMotion)
+    }
+
+    private var filterChips: some View {
+        let counts = model.kindCounts
+        // One persistent capsule behind the chips, positioned from measured
+        // chip frames. The former per-chip matchedGeometryEffect handed the
+        // capsule off by remove+insert and occasionally missed its animated
+        // transaction — the pill teleported instead of gliding.
+        return ZStack(alignment: .topLeading) {
+            FilterPill(model: pillModel, fill: palette.selected.opacity(0.7))
+            HStack(spacing: 4) {
+                ColorFilterChip(model: model).padding(.trailing, 4)
+                filterButton("All", key: "all", kind: nil, count: counts.values.reduce(0, +))
+                ForEach([AssetKind.image, .video, .audio, .font, .document], id: \.self) { kind in
+                    filterButton(kind == .image ? "Images" : kind == .audio ? "Audio" : kind.label + "s",
+                        key: kind.label.lowercased(), kind: kind, count: counts[kind, default: 0])
+                }
+            }
+        }
+        .coordinateSpace(name: "filterRow")
+        .background {
+            // Ideal-width measurement for the fits-without-scrolling check.
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { filterChipsWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { filterChipsWidth = $0 }
+            }
+        }
+    }
+
+    /// The chips scroll only when they overflow the available width. A
+    /// ScrollView's pan recognizer cancels Button taps that carry even a
+    /// pixel of movement — rapid clicking always drifts, so pills dropped
+    /// clicks. When the row fits, it renders as a plain row with no scroll
+    /// gesture to steal anything.
+    @ViewBuilder
+    private var filterChipsContainer: some View {
+        GeometryReader { geo in
+            Group {
+                if filterChipsWidth > 0, filterChipsWidth <= geo.size.width {
+                    filterChips
+                } else {
+                    ScrollView(.horizontal) { filterChips }
+                        .scrollIndicators(.hidden)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 30)
+    }
+
+    private func filterButton(_ text: String, key: String, kind: AssetKind?, count: Int) -> some View {
+        FilterChip(text: text, key: key, kind: kind, count: count, active: model.kind == kind,
+            model: model, palette: palette, reduceMotion: reduceMotion,
+            onSelect: { selectFilter(kind, key: key) }) { frame in
+                if filterFrames[key] != frame {
+                    filterFrames[key] = frame
+                    // Keep the pill with its chip when the window resizes.
+                    if key == activeFilterKey { pillModel.retarget(frame, animated: false) }
+                }
+            }
+    }
+
+    private func clearAllFilters() {
+        if case .tag = model.scope { model.navigate(.all) }
+        model.query = ""
+        model.kind = nil
+        model.clearColorFilter()
+    }
+
+    private var displayModeControl: some View {
+        HStack(spacing: 2) {
+            ForEach(AssetDisplayMode.allCases, id: \.self) { mode in
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        model.displayMode = mode
+                    }
+                } label: {
+                    Image(systemName: mode == .grid ? "square.grid.2x2" : "list.bullet")
+                        .font(.system(size: 11))
+                        .foregroundStyle(model.displayMode == mode ? palette.ink : palette.secondary)
+                        .frame(width: 26, height: 22)
+                        .background {
+                            if model.displayMode == mode {
+                                Capsule().fill(palette.selected.opacity(0.7))
+                                    .matchedGeometryEffect(id: "displayModePill", in: displayModePill)
+                            }
+                        }
+                }
+                .buttonStyle(PressScale())
+                .help(mode == .grid ? "Grid view" : "List view")
+                .accessibilityLabel(mode == .grid ? "Grid view" : "List view")
+                .accessibilityAddTraits(model.displayMode == mode ? .isSelected : [])
+            }
+        }
     }
 
     @ViewBuilder private func assetMenu(_ asset: Asset) -> some View {
@@ -1163,6 +1274,155 @@ struct LibraryView: View {
             model.selectedIDs = [neighbor]
         } else {
             moveSelection(down ? 1 : -1)
+        }
+    }
+}
+
+/// Display-timer spring driving the filter pill. Every intermediate frame
+/// is published explicitly — there is no implicit animation machinery left
+/// to skip, so the pill cannot teleport (the same pattern that made the
+/// marquee overlay reliable).
+@MainActor final class FilterPillModel: ObservableObject {
+    @Published var frame: CGRect? = nil
+    private var target: CGRect? = nil
+    private var velocityX = 0.0, velocityY = 0.0, velocityW = 0.0, velocityH = 0.0
+    private var timer: Timer?
+
+    func retarget(_ to: CGRect?, animated: Bool) {
+        guard to != target || frame == nil else { return }
+        target = to
+        guard let to else { frame = nil; stop(); return }
+        if frame == nil || !animated {
+            frame = to
+            velocityX = 0; velocityY = 0; velocityW = 0; velocityH = 0
+            stop()
+            return
+        }
+        if timer == nil {
+            // .common mode is the whole point: while a mouse button is held
+            // (event tracking — i.e., every chip press), the runloop leaves
+            // default mode and default-mode timers STOP FIRING. The pill
+            // froze mid-flight for the length of every click and chased
+            // stale targets after release.
+            let t = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        }
+    }
+
+    private func tick() {
+        guard let target, var f = frame else { stop(); return }
+        let stiffness = 320.0, damping = 21.0, dt = 1.0 / 120.0
+        (f.origin.x, velocityX) = FilterPillModel.spring(f.origin.x, velocityX, target.minX, stiffness, damping, dt)
+        (f.origin.y, velocityY) = FilterPillModel.spring(f.origin.y, velocityY, target.minY, stiffness, damping, dt)
+        (f.size.width, velocityW) = FilterPillModel.spring(f.size.width, velocityW, target.width, stiffness, damping, dt)
+        (f.size.height, velocityH) = FilterPillModel.spring(f.size.height, velocityH, target.height, stiffness, damping, dt)
+        frame = f
+        let settled = abs(f.minX - target.minX) < 0.3 && abs(f.minY - target.minY) < 0.3
+            && abs(f.width - target.width) < 0.3 && abs(f.height - target.height) < 0.3
+        if settled { frame = target; stop() }
+    }
+
+    /// One semi-implicit Euler step of a damped spring; matches the feel of
+    /// SwiftUI's .spring(duration: 0.32, bounce: 0.16) closely enough.
+    private static func spring(_ value: CGFloat, _ velocity: Double, _ to: CGFloat, _ k: Double, _ c: Double, _ dt: Double) -> (CGFloat, Double) {
+        let force = -k * (Double(value) - Double(to)) - c * velocity
+        let next = velocity + force * dt
+        return (value + CGFloat(next * dt), next)
+    }
+
+    private func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+/// The tracking pill as its own observing view — reading the animator's
+/// frame inside LibraryView's body silently updated nothing, because the
+/// view never observed the model; the pill only moved whenever some other
+/// state happened to re-render the row.
+private struct FilterPill: View {
+    @ObservedObject var model: FilterPillModel
+    let fill: Color
+
+    var body: some View {
+        if let frame = model.frame {
+            Capsule().fill(fill)
+                .frame(width: frame.width, height: frame.height)
+                .offset(x: frame.minX, y: frame.minY)
+        }
+    }
+}
+
+/// A type-filter chip. Deliberately NOT a Button: inside the horizontal
+/// ScrollView, Button taps get canceled by the scroll recognizer whenever a
+/// click carries a few pixels of drift (rapid clicking always drifts), and
+/// layering compensating gestures on the Button still left drops. A single
+/// minimumDistance-0 DragGesture claims the pointer sequence immediately —
+/// nothing can cancel it — and a release within ~12px of travel selects.
+/// Trackpad scrolling is unaffected (scroll events never enter the drag
+/// pipeline); click-dragging a chip no longer pans the row, which is fine.
+private struct FilterChip: View {
+    let text: String
+    let key: String
+    let kind: AssetKind?
+    let count: Int
+    let active: Bool
+    let model: LibraryModel
+    let palette: Palette
+    let reduceMotion: Bool
+    var onSelect: () -> Void
+    var onFrame: (CGRect) -> Void
+
+    @State private var isPressed = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(text)
+            Text(count.formatted()).font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(palette.secondary)
+        }
+        // Uniform weight: a weight change would resize the active chip,
+        // reflow every neighbor, re-measure frames, and force the tracking
+        // pill through a two-stage animation — the occasionally-skipped
+        // glide. Emphasis comes from the ink color and the pill instead.
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(active ? palette.ink : palette.secondary)
+        // Generous target: the whole padded rectangle is tappable, a little
+        // outside the visible text too.
+        .padding(.horizontal, 15).padding(.vertical, 9)
+        .contentShape(Rectangle())
+        .background((isPressed ? palette.selected.opacity(0.35) : Color.clear), in: Capsule())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    // Select on PRESS-DOWN (native segmented-control feel).
+                    // The old select-on-release added a perceptible delay and,
+                    // under rapid clicking, clustered retargets could land
+                    // before a glide rendered its first frame — the pill
+                    // teleported with the animation machinery working fine.
+                    if !isPressed {
+                        isPressed = true
+                        onSelect()
+                    }
+                }
+                .onEnded { _ in isPressed = false }
+        )
+        // System-managed pointing hand; the former NSCursor push/pop stack
+        // went unbalanced when SwiftUI recreated a chip mid-hover, leaving a
+        // stale cursor for ~a second after each filter switch.
+        .pointerStyle(.link)
+        .help("Filter by \(text)")
+        .accessibilityElement()
+        .accessibilityLabel("\(text), \(count) assets")
+        .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { model.kind = kind }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named("filterRow"))
+        } action: { frame in
+            onFrame(frame)
         }
     }
 }
@@ -1300,6 +1560,7 @@ struct AssetCard: View, Equatable {
             && lhs.selected == rhs.selected
             && lhs.thumbnailRevision == rhs.thumbnailRevision
             && lhs.query == rhs.query
+            && lhs.analysisState == rhs.analysisState
             && lhs.marqueeActive == rhs.marqueeActive
             && lhs.zoomNamespace == rhs.zoomNamespace
             && lhs.zoomed == rhs.zoomed
@@ -1310,6 +1571,7 @@ struct AssetCard: View, Equatable {
     let selected: Bool
     let thumbnailRevision: Int
     var query = ""
+    var analysisState: AssetAnalysisState = .idle
     var marqueeActive = false
     var onCardFrame: ((CGRect) -> Void)? = nil
     var zoomNamespace: Namespace.ID? = nil
@@ -1329,6 +1591,11 @@ struct AssetCard: View, Equatable {
                 if asset.kind != .image {
                     Image(systemName: asset.kind.symbol).font(.system(size: 11))
                         .padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5)).padding(8)
+                }
+                if analysisState != .idle {
+                    AssetAnalysisBadge(state: analysisState)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(8)
                 }
                 Image(systemName: "heart.fill").font(.system(size: 11)).foregroundStyle(palette.accent)
                     .symbolEffect(.bounce, value: asset.isFavorite)
@@ -1381,6 +1648,92 @@ struct AssetCard: View, Equatable {
             }
         }
         return text
+    }
+}
+
+private struct AssetListRow: View {
+    let asset: Asset
+    let repository: LibraryRepository
+    let selected: Bool
+    let thumbnailRevision: Int
+    let analysisState: AssetAnalysisState
+    let zoomNamespace: Namespace.ID
+    let zoomed: Bool
+    @Environment(\.palette) private var palette
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ThumbnailView(asset: asset, repository: repository, revision: thumbnailRevision)
+                .frame(width: 48, height: 48)
+                .background(palette.sidebar, in: RoundedRectangle(cornerRadius: 5))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .modifier(ZoomMatch(namespace: zoomNamespace, id: asset.id, active: zoomed))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(asset.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text(asset.originalName).font(.system(size: 10)).foregroundStyle(palette.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if analysisState != .idle {
+                AssetAnalysisBadge(state: analysisState)
+            }
+            Text(asset.category ?? "—")
+                .frame(width: 150, alignment: .leading)
+            Label(asset.fileExtension, systemImage: asset.kind.symbol)
+                .frame(width: 86, alignment: .leading)
+            Text(asset.sizeLabel).frame(width: 85, alignment: .trailing)
+            Text(asset.added.formatted(date: .abbreviated, time: .omitted))
+                .frame(width: 95, alignment: .trailing)
+        }
+        .font(.system(size: 10))
+        .foregroundStyle(palette.ink)
+        .padding(.horizontal, 6).frame(height: 64)
+        .background(selected ? palette.selected.opacity(0.65) : isHovered ? palette.selected.opacity(0.3) : .clear,
+            in: RoundedRectangle(cornerRadius: 7))
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.line.opacity(0.7)).frame(height: 1) }
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct AssetAnalysisBadge: View {
+    let state: AssetAnalysisState
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if state == .processing {
+                ProgressView().controlSize(.mini)
+            } else {
+                Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+            }
+            Text(label).font(.system(size: 9, weight: .medium))
+        }
+        .foregroundStyle(state == .failed ? .orange : state == .succeeded ? palette.accent : palette.ink)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(palette.elevated.opacity(0.94), in: Capsule())
+        .overlay(Capsule().stroke(palette.line))
+        .allowsHitTesting(false)
+        .accessibilityLabel(label == "Done" ? "Analysis complete" : label == "Needs attention" ? "Analysis failed" : "Analysis \(label.lowercased())")
+    }
+
+    private var symbol: String {
+        switch state {
+        case .idle: ""
+        case .queued: "clock"
+        case .processing: ""
+        case .succeeded: "checkmark"
+        case .failed: "exclamationmark.triangle"
+        }
+    }
+
+    private var label: String {
+        switch state {
+        case .idle: ""
+        case .queued: "Queued"
+        case .processing: "Analyzing"
+        case .succeeded: "Done"
+        case .failed: "Needs attention"
+        }
     }
 }
 

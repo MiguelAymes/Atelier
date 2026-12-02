@@ -12,6 +12,14 @@ enum AssetSort: String, CaseIterable {
     case newest = "Newest first", oldest = "Oldest first", name = "Name", size = "File size"
 }
 
+enum AssetDisplayMode: String, CaseIterable {
+    case grid, list
+}
+
+enum AssetAnalysisState: Equatable {
+    case idle, queued, processing, succeeded, failed
+}
+
 @MainActor @Observable
 final class LibraryModel {
     var appearance: AutomationSettings?
@@ -27,6 +35,7 @@ final class LibraryModel {
     var sort: AssetSort = .newest
     var selectedIDs: Set<UUID> = []
     var thumbnailSize: Double = 190
+    var displayMode: AssetDisplayMode = .grid
     var thumbnailRevision = 0
     var showInspector = true
     var isLoading = true
@@ -49,8 +58,11 @@ final class LibraryModel {
     var organizingStatus = ""
     var organizingProgress = 0.0
     var processingID: UUID?
+    var recentAnalysisResults: [UUID: Bool] = [:]
+    private var analysisResultTokens: [UUID: UUID] = [:]
     private let analyzer = AssetAnalyzer()
     private var analysisQueue: [UUID] = []
+    private var queuedAnalysisIDs: Set<UUID> = []
     private var analysisTask: Task<Void, Never>?
     private var analysisTotal = 0
     private var analysisCompleted = 0
@@ -86,18 +98,7 @@ final class LibraryModel {
 
     var visibleAssets: [Asset] {
         let result = assets.filter { asset in
-            let inScope: Bool
-            switch scope {
-            case .all: inScope = !asset.isTrashed
-            case .favorites: inScope = !asset.isTrashed && asset.isFavorite
-            case .recent: inScope = !asset.isTrashed && asset.added > Date().addingTimeInterval(-7 * 86400)
-            case .untagged: inScope = !asset.isTrashed && asset.tags.isEmpty
-            case .trash: inScope = asset.isTrashed
-            case .folder(let id): inScope = !asset.isTrashed && asset.folderIDs.contains(id)
-            case .tag(let tag): inScope = !asset.isTrashed && asset.tags.contains(tag)
-            case .category(let category): inScope = !asset.isTrashed && (asset.category ?? "Uncategorized") == category
-            }
-            return inScope && (kind == nil || asset.kind == kind) && asset.matches(query) && matchesColorFilter(asset)
+            matchesCurrentFilters(asset) && (kind == nil || asset.kind == kind)
         }
         return result.sorted {
             switch sort {
@@ -106,6 +107,51 @@ final class LibraryModel {
             case .name: $0.name.localizedStandardCompare($1.name) == .orderedAscending
             case .size: $0.byteCount > $1.byteCount
             }
+        }
+    }
+
+    /// Counts reflect the current collection, search, and color filter, but
+    /// ignore the chosen file type so every tab stays informative.
+    var kindCounts: [AssetKind: Int] {
+        var counts: [AssetKind: Int] = [:]
+        for asset in assets where matchesCurrentFilters(asset) {
+            counts[asset.kind, default: 0] += 1
+        }
+        return counts
+    }
+
+    private func matchesCurrentFilters(_ asset: Asset) -> Bool {
+        let inScope: Bool
+        switch scope {
+        case .all: inScope = !asset.isTrashed
+        case .favorites: inScope = !asset.isTrashed && asset.isFavorite
+        case .recent: inScope = !asset.isTrashed && asset.added > Date().addingTimeInterval(-7 * 86400)
+        case .untagged: inScope = !asset.isTrashed && asset.tags.isEmpty
+        case .trash: inScope = asset.isTrashed
+        case .folder(let id): inScope = !asset.isTrashed && asset.folderIDs.contains(id)
+        case .tag(let tag): inScope = !asset.isTrashed && asset.tags.contains(tag)
+        case .category(let category): inScope = !asset.isTrashed && (asset.category ?? "Uncategorized") == category
+        }
+        return inScope && (query.isEmpty || asset.matches(query)) && matchesColorFilter(asset)
+    }
+
+    func analysisState(for asset: Asset) -> AssetAnalysisState {
+        if processingID == asset.id { return .processing }
+        if queuedAnalysisIDs.contains(asset.id) { return .queued }
+        if let succeeded = recentAnalysisResults[asset.id] { return succeeded ? .succeeded : .failed }
+        if asset.analysisError != nil { return .failed }
+        return .idle
+    }
+
+    private func showAnalysisResult(_ succeeded: Bool, for id: UUID) {
+        let token = UUID()
+        analysisResultTokens[id] = token
+        recentAnalysisResults[id] = succeeded
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard let self, self.analysisResultTokens[id] == token else { return }
+            self.recentAnalysisResults[id] = nil
+            self.analysisResultTokens[id] = nil
         }
     }
 
@@ -187,7 +233,9 @@ final class LibraryModel {
     }
 
     private func backfillMediaThumbnails() {
-        let pending = assets.filter { !$0.isTrashed && ($0.kind == .video || ["WEBP", "GIF"].contains($0.fileExtension)) }
+        let pending = assets.filter {
+            !$0.isTrashed && ($0.kind == .video || ["WEBP", "GIF", "PDF"].contains($0.fileExtension))
+        }
         guard !pending.isEmpty else { return }
         Task { [weak self] in
             guard let self else { return }
@@ -512,29 +560,19 @@ final class LibraryModel {
         } else { previewURL = repository.fileURL(for: asset) }
     }
 
-    /// Steps the open preview to a neighboring visible asset. Vertical
-    /// directions use the cached card frames to find the nearest card in the
-    /// same column.
+    /// Steps through the visible images (or videos, when previewing a video)
+    /// in their current sort order.
     func previewNeighbor(_ delta: Int) {
-        let list = visibleAssets
-        let currentID = previewImageAsset?.id ?? previewVideoAsset?.id ?? previewAnimatedAsset?.id
-        guard let currentID, let index = list.firstIndex(where: { $0.id == currentID }) else { return }
+        guard let current = previewImageAsset ?? previewAnimatedAsset ?? previewVideoAsset else { return }
+        let list = visibleAssets.filter { asset in
+            if current.kind == .image { return asset.kind == .image }
+            return asset.kind == .video && ["MP4", "MOV", "M4V", "WEBM"].contains(asset.fileExtension)
+        }
+        guard let index = list.firstIndex(where: { $0.id == current.id }) else { return }
         let next = list[min(max(index + delta, list.startIndex), list.index(before: list.endIndex))]
-        guard next.id != currentID else { return }
+        guard next.id != current.id else { return }
         previewImageAsset = nil; previewVideoAsset = nil; previewAnimatedAsset = nil
-        preview(next)
-    }
-
-    /// Sets the card frame cache the model needs for vertical navigation.
-    /// Populated by the grid; frames are in grid-content coordinates.
-    var cardFrameCache: [UUID: CGRect] = [:]
-
-    func previewNeighbor(down: Bool) {
-        let currentID = previewImageAsset?.id ?? previewVideoAsset?.id ?? previewAnimatedAsset?.id
-        guard let currentID, let frame = cardFrameCache[currentID],
-              let target = GridGeometry.verticalNeighbor(of: frame, frames: cardFrameCache, down: down),
-              let next = assets.first(where: { $0.id == target }) else { return }
-        previewImageAsset = nil; previewVideoAsset = nil; previewAnimatedAsset = nil
+        selectedIDs = [next.id]
         preview(next)
     }
 
@@ -607,6 +645,11 @@ final class LibraryModel {
         automationSuspended = false
         if analysisTask == nil { analysisTotal = 0; analysisCompleted = 0 }
         analysisQueue.append(contentsOf: additions)
+        queuedAnalysisIDs.formUnion(additions)
+        for id in additions {
+            recentAnalysisResults[id] = nil
+            analysisResultTokens[id] = nil
+        }
         analysisTotal += additions.count
         guard analysisTask == nil else { return }
         isOrganizing = true
@@ -615,6 +658,7 @@ final class LibraryModel {
 
     func cancelOrganization() {
         analysisQueue = []
+        queuedAnalysisIDs = []
         analysisTask?.cancel()
         organizingStatus = "Stopping after the current recognition step…"
     }
@@ -626,9 +670,11 @@ final class LibraryModel {
             processingID = nil
             isOrganizing = false
             analysisQueue = []
+            queuedAnalysisIDs = []
         }
         while !analysisQueue.isEmpty && !Task.isCancelled {
             let id = analysisQueue.removeFirst()
+            queuedAnalysisIDs.remove(id)
             guard let asset = assets.first(where: { $0.id == id }), !asset.isTrashed else { continue }
             processingID = id
             organizingStatus = "Organizing \(analysisCompleted + 1) of \(analysisTotal) · \(asset.name)"
@@ -638,21 +684,25 @@ final class LibraryModel {
                 try Task.checkCancellation()
                 if let latest = assets.first(where: { $0.id == id }), !latest.isTrashed {
                     mutate(id) { $0.apply(result) }
+                    showAnalysisResult(true, for: id)
                 }
             } catch {
                 if Task.isCancelled { break }
                 failures += 1
                 mutate(id) { $0.analysisError = error.localizedDescription }
+                showAnalysisResult(false, for: id)
                 // A missing/incompatible model affects the whole batch. Stop instead of repeating thousands of failed requests.
                 if case AnalysisError.localModelUnavailable = error {
                     automationSuspended = true
                     errorMessage = error.localizedDescription
                     analysisQueue = []
+                    queuedAnalysisIDs = []
                 }
                 if let providerError = error as? ProviderError, providerError.stopsBatch {
                     automationSuspended = true
                     errorMessage = providerError.localizedDescription
                     analysisQueue = []
+                    queuedAnalysisIDs = []
                 }
             }
             analysisCompleted += 1
