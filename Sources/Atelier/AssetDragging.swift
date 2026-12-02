@@ -77,6 +77,7 @@ struct WebDropDelegate: DropDelegate {
         let providers = [UTType.png, .tiff, .jpeg, .url, .text, .utf8PlainText]
             .flatMap { info.itemProviders(for: [$0]) }
             .filter { seen.insert(ObjectIdentifier($0)).inserted }
+        Self.logDrop("outer performDrop providers: \(providers.map(\.registeredTypeIdentifiers))")
         var handled = false
         for provider in providers {
             let types = provider.registeredTypeIdentifiers
@@ -90,6 +91,19 @@ struct WebDropDelegate: DropDelegate {
             handled = true
         }
         return handled
+    }
+
+    /// Temporary drag diagnostics — remove once browser drops are settled.
+    nonisolated private static func logDrop(_ text: String) {
+        let line = "\(Date()) \(text)\n"
+        let path = "/tmp/atelier-drops.log"
+        if let handle = FileHandle(forWritingAtPath: path) {
+            handle.seekToEndOfFile()
+            handle.write(Data(line.utf8))
+            handle.closeFile()
+        } else {
+            try? line.write(toFile: path, atomically: true, encoding: .utf8)
+        }
     }
 
     /// Parses an http(s) URL from a plain-text payload; nil ignores it.

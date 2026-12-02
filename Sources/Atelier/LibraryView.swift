@@ -890,6 +890,13 @@ struct LibraryView: View {
         .transition(.opacity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .dropDestination(for: URL.self) { urls, _ in
+            if let handle = FileHandle(forWritingAtPath: "/tmp/atelier-drops.log") {
+                handle.seekToEndOfFile()
+                handle.write(Data("\(Date()) inner dropDestination received: \(urls)\n".utf8))
+                handle.closeFile()
+            } else {
+                try? "\(Date()) inner dropDestination received: \(urls)\n".write(toFile: "/tmp/atelier-drops.log", atomically: true, encoding: .utf8)
+            }
             // This handler's URL registration also claims drags carrying a
             // plain web URL (Chrome et al), so route those to the downloader
             // instead of filtering them out and starving the outer delegate.
