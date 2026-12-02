@@ -16,13 +16,16 @@ struct MoodboardWorkspace: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack {
+            HStack(spacing: 12) {
                 Picker("Board", selection: $boardID) {
                     Text("Choose a board").tag(Optional<UUID>.none)
                     ForEach(model.moodboards) { Text($0.name).tag(Optional($0.id)) }
                 }.frame(width: 230)
-                Button("New board") { createBoard() }
+                Button { createBoard() } label: {
+                    Label("New board", systemImage: "plus")
+                }
                 if let board {
+                    Divider().frame(height: 16)
                     TextField("Board name", text: Binding(get: { board.name }, set: { name in editBoard { $0.name = name } }))
                         .frame(width: 150).onSubmit { model.saveBoards() }
                     ColorPicker("Background", selection: Binding(
@@ -33,21 +36,30 @@ struct MoodboardWorkspace: View {
                             model.saveBoards()
                         }), supportsOpacity: false)
                         .fixedSize()
+                    Spacer()
                     Button { model.arrangeMoodboard(board.id) } label: {
                         Label("Arrange", systemImage: "square.grid.3x3")
                     }
                     .help("Rearrange all images and notes automatically")
-                    Button("Add note") {
+                    Button {
                         let item = BoardItem(note: "", width: 220, height: 110)
                         newNoteID = item.id; add(item)
+                    } label: {
+                        Label("Add note", systemImage: "note.text")
                     }
-                    Button("Delete board", role: .destructive) { confirmDelete = true }
-                    Menu("Export") {
+                    Divider().frame(height: 16)
+                    Menu {
                         Button("PNG…") { export(pdf: false) }
                         Button("PDF…") { export(pdf: true) }
+                    } label: {
+                        Label("Export", systemImage: "square.and.arrow.up")
                     }
+                    Button { confirmDelete = true } label: {
+                        Image(systemName: "trash")
+                    }.help("Delete board")
+                } else {
+                    Spacer()
                 }
-                Spacer()
             }.controlSize(.small)
             if let board {
                 HStack {
@@ -59,6 +71,12 @@ struct MoodboardWorkspace: View {
                 ScrollView([.horizontal, .vertical]) {
                     ZStack(alignment: .topLeading) {
                         Color(hex: board.backgroundHex ?? "#F5F2EB")
+                        if board.items.isEmpty {
+                            Text("Drag images here from your library, or add a note")
+                                .font(.system(size: 22, weight: .ultraLight))
+                                .foregroundStyle(.black.opacity(0.25))
+                                .frame(width: 1600, height: 1000).multilineTextAlignment(.center)
+                        }
                         ForEach(board.items) { item in
                             BoardTile(model: model, item: item, text: noteBinding(item.id),
                                 selected: selectedItem == item.id, autoFocus: newNoteID == item.id,

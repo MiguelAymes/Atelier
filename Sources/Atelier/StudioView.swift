@@ -98,7 +98,9 @@ struct CompareWorkspace: View {
             }.labelsHidden()
             if let asset = images.first(where: { $0.id == selection.wrappedValue }) {
                 StudioImage(model: model, asset: asset, zoom: $zoom, pan: $pan)
-                Text("\(asset.width ?? 0) × \(asset.height ?? 0) · \(asset.sizeLabel)").font(.caption).foregroundStyle(.secondary)
+                Text([asset.width.flatMap { width in asset.height.map { "\(width) × \($0)" } }, asset.sizeLabel]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }.frame(maxWidth: .infinity)
         .onChange(of: selection.wrappedValue) { _, _ in zoom = 1; pan = .zero }
@@ -121,23 +123,38 @@ struct CullingWorkspace: View {
                     Text(asset.name).font(.headline)
                     Spacer()
                     Text("\(index + 1) / \(ids.count) · \(asset.reviewDecision?.capitalized ?? "Unreviewed")")
+                        .monospacedDigit()
                     Toggle("Auto-advance", isOn: $autoAdvance).toggleStyle(.checkbox)
                 }
                 StudioImage(model: model, asset: asset, zoom: $zoom, pan: $pan)
                 HStack {
-                    Button("← Previous") { step(-1) }.disabled(index == 0)
+                    Button { step(-1) } label: {
+                        Label("Previous", systemImage: "chevron.left")
+                    }.disabled(index == 0)
                     Spacer()
-                    Button("Reject · X") { decide("reject") }.keyboardShortcut("x", modifiers: [])
-                    Button("Keep · P") { decide("keep") }.keyboardShortcut("p", modifiers: [])
-                    Button("Unreviewed · U") { decide(nil) }.keyboardShortcut("u", modifiers: [])
+                    Button("Reject") { decide("reject") }.keyboardShortcut("x", modifiers: [])
+                        .buttonStyle(.bordered).foregroundStyle(.red)
+                    Button("Keep") { decide("keep") }.keyboardShortcut("p", modifiers: [])
+                        .buttonStyle(.borderedProminent)
+                    Button("Unreviewed") { decide(nil) }.keyboardShortcut("u", modifiers: [])
                     Divider().frame(height: 20)
-                    ForEach(0...5, id: \.self) { rating in
-                        Button(rating == 0 ? "Clear" : "\(rating)★") {
-                            model.mutate(asset.id) { $0.rating = rating }; if autoAdvance { step(1) }
-                        }.keyboardShortcut(KeyEquivalent(Character("\(rating)")), modifiers: [])
+                    HStack(spacing: 2) {
+                        ForEach(1...5, id: \.self) { star in
+                            Button {
+                                model.mutate(asset.id) { $0.rating = star }; if autoAdvance { step(1) }
+                            } label: {
+                                Image(systemName: star <= asset.rating ? "star.fill" : "star")
+                                    .foregroundStyle(star <= asset.rating ? Color.accentColor : Color.secondary)
+                            }.keyboardShortcut(KeyEquivalent(Character("\(star)")), modifiers: [])
+                                .help("Rate \(star) \(star == 1 ? "star" : "stars")")
+                        }
+                        Button("Clear") { model.mutate(asset.id) { $0.rating = 0 } }
+                            .keyboardShortcut("0", modifiers: []).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Next →") { step(1) }.disabled(index == ids.count - 1)
+                    Button { step(1) } label: {
+                        Label("Next", systemImage: "chevron.right")
+                    }.disabled(index == ids.count - 1)
                 }
                 Text("P keep · X reject · U clear decision · 0–5 rate · arrows navigate. Reject marks the image for review; files stay in the library.")
                     .font(.caption).foregroundStyle(.secondary)
