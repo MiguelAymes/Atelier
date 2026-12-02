@@ -52,15 +52,24 @@ private final class FileURLCollector: @unchecked Sendable {
 }
 
 /// Imports drags that arrive without file URLs: images dragged straight
-/// from a browser page (bitmap data) and remote image URLs. File URLs keep
-/// the existing import path.
+/// from a browser page (bitmap data), remote image URLs, and — for Firefox,
+/// which offers no bitmap at all — the image URL as plain text.
 ///
-/// Load completions live in nonisolated static helpers with main-queue
-/// delivery — the isolation lessons of the drag saga apply here too.
+/// CONCURRENCY CONTRACT (the drag saga's hard-won rule): every handler is a
+/// STORED property whose closure literal is formed in the view's @MainActor
+/// body — exactly like AssetDropDelegate.onAssets, which is proven in
+/// production. performDrop passes only those stored properties to the
+/// nonisolated loaders; closure literals formed INSIDE performDrop carry
+/// MainActor isolation and assert at entry on NSItemProvider's background
+/// queue, no matter how they are rebound.
 struct WebDropDelegate: DropDelegate {
     var onFileURLs: ([URL]) -> Void
     var onImage: (Data, String?) -> Void
     var onWebURLs: ([URL]) -> Void
+    /// Single-URL router: file URLs import, remote URLs download.
+    var routeURL: (URL) -> Void
+    /// Plain-text router (Firefox): parses an http(s) image URL.
+    var routeText: (String) -> Void
     var isTargeted: (Bool) -> Void
 
     func validateDrop(info: DropInfo) -> Bool { true }
@@ -71,34 +80,23 @@ struct WebDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         isTargeted(false)
-        var handled = false
-        // Route on the providers' REGISTERED identifiers, not conformance
-        // queries — abstract .image lookups missed real tiff/png offers.
-        // DropInfo only offers typed queries, so ask for the concrete types
-        // browsers actually register and de-duplicate the union.
+        // Route on REGISTERED identifiers; DropInfo only offers typed
+        // queries, so ask for the concrete flavors and de-duplicate.
         var seen = Set<ObjectIdentifier>()
-        let providers = [UTType.fileURL, .png, .tiff, .jpeg, .url, .text]
+        let providers = [UTType.fileURL, .png, .tiff, .jpeg, .url, .text, .utf8PlainText]
             .flatMap { info.itemProviders(for: [$0]) }
             .filter { seen.insert(ObjectIdentifier($0)).inserted }
+        var handled = false
         for provider in providers {
             let types = provider.registeredTypeIdentifiers
             if types.contains(UTType.fileURL.identifier) {
-                Self.loadURL(provider) { url in onFileURLs([url]) }
+                Self.loadURL(provider, deliver: routeURL)
             } else if types.contains(where: { UTType($0)?.conforms(to: .image) == true }) {
-                Self.loadBitmap(provider) { onImage($0, provider.suggestedName) }
+                Self.loadBitmap(provider, deliver: onImage)
             } else if types.contains(UTType.url.identifier) {
-                Self.loadURL(provider) { url in
-                    if url.isFileURL { onFileURLs([url]) } else { onWebURLs([url]) }
-                }
+                Self.loadURL(provider, deliver: routeURL)
             } else if types.contains(where: { UTType($0)?.conforms(to: .text) == true }) {
-                // Firefox drags: no bitmap, just the image URL as plain text.
-                Self.loadText(provider) { text in
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let url = URL(string: trimmed),
-                       ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                        onWebURLs([url])
-                    }
-                }
+                Self.loadText(provider, deliver: routeText)
             } else { continue }
             handled = true
         }
@@ -126,10 +124,11 @@ struct WebDropDelegate: DropDelegate {
         }
     }
 
-    nonisolated private static func loadBitmap(_ provider: NSItemProvider, deliver: @escaping (Data) -> Void) {
+    nonisolated private static func loadBitmap(_ provider: NSItemProvider, deliver: @escaping (Data, String?) -> Void) {
         nonisolated(unsafe) let deliver = deliver
         // Browsers offer the bitmap as tiff/png/jpeg data rather than a
         // bridgeable object; normalize to PNG for a stable import format.
+        let name = provider.suggestedName
         let imageType = provider.registeredTypeIdentifiers
             .first { UTType($0)?.conforms(to: .image) == true }
         guard let imageType else { return }
@@ -140,7 +139,7 @@ struct WebDropDelegate: DropDelegate {
                       let rep = NSBitmapImageRep(data: tiff) else { return nil }
                 return rep.representation(using: .png, properties: [:])
             }
-            DispatchQueue.main.async { deliver(png ?? data) }
+            DispatchQueue.main.async { deliver(png ?? data, name) }
         }
     }
 }

@@ -885,6 +885,17 @@ struct LibraryView: View {
             onFileURLs: { urls in Task { await model.importURLs(urls) } },
             onImage: { data, name in model.importDroppedImageData(data, suggestedName: name) },
             onWebURLs: { urls in model.importWebImages(urls: urls) },
+            routeURL: { url in
+                if url.isFileURL { Task { await model.importURLs([url]) } }
+                else { model.importWebImages(urls: [url]) }
+            },
+            routeText: { text in
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let url = URL(string: trimmed),
+                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    model.importWebImages(urls: [url])
+                }
+            },
             isTargeted: { isDropTarget = $0 }))
     }
 
