@@ -890,8 +890,15 @@ struct LibraryView: View {
         .transition(.opacity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .dropDestination(for: URL.self) { urls, _ in
-            guard !model.isImporting, !urls.isEmpty else { return false }
-            Task { await model.importURLs(urls) }
+            // This handler's URL registration also claims drags carrying a
+            // plain web URL (Chrome et al), so route those to the downloader
+            // instead of filtering them out and starving the outer delegate.
+            let files = urls.filter(\.isFileURL)
+            let web = urls.filter { !$0.isFileURL }
+            if !web.isEmpty { model.importWebImages(urls: web) }
+            if files.isEmpty { return !web.isEmpty }
+            guard !model.isImporting else { return !web.isEmpty }
+            Task { await model.importURLs(files) }
             return true
         } isTargeted: { isDropTarget = $0 }
     }
