@@ -467,6 +467,12 @@ final class LibraryModel {
                 status = "Downloading \(url.lastPathComponent.isEmpty ? "image" : url.lastPathComponent)…"
                 do {
                     let (data, response) = try await URLSession.shared.data(from: url)
+                    // Dragging a page link would hand us HTML — only accept
+                    // actual image payloads (nil MIME passes for lax servers).
+                    if let mime = response.mimeType?.lowercased(), !mime.hasPrefix("image/") {
+                        errorMessage = "Not an image (\(mime)) — dropped links must point at an image."
+                        continue
+                    }
                     let ext = UTType(mimeType: response.mimeType ?? "")?.preferredFilenameExtension
                         ?? (url.pathExtension.isEmpty ? "png" : url.pathExtension)
                     let base = Self.dropSafeName(url.lastPathComponent) ?? "Image \(saved.count + 1)"
