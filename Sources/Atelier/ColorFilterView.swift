@@ -198,7 +198,9 @@ struct ColorSearchMenu: View {
     }
 
     private var accuracyBinding: Binding<Double> {
-        Binding(get: { Double(model.colorAccuracy) }, set: { model.colorAccuracy = Int($0.rounded()) })
+        // The stored value is a ΔE tolerance (higher = looser matching); the
+        // slider is inverted so sliding toward higher accuracy tightens it.
+        Binding(get: { Double(45 - model.colorAccuracy) }, set: { model.colorAccuracy = 45 - Int($0.rounded()) })
     }
 
     private var currentColor: Color {
