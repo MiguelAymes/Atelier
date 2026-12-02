@@ -51,6 +51,71 @@ private final class FileURLCollector: @unchecked Sendable {
     }
 }
 
+/// Imports drags that arrive without file URLs: images dragged straight
+/// from a browser page (bitmap data) and remote image URLs. File URLs keep
+/// the existing import path.
+///
+/// Load completions live in nonisolated static helpers with main-queue
+/// delivery — the isolation lessons of the drag saga apply here too.
+struct WebDropDelegate: DropDelegate {
+    var onFileURLs: ([URL]) -> Void
+    var onImage: (Data, String?) -> Void
+    var onWebURLs: ([URL]) -> Void
+    var isTargeted: (Bool) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { true }
+
+    func dropEntered(info: DropInfo) { isTargeted(true) }
+
+    func dropExited(info: DropInfo) { isTargeted(false) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted(false)
+        var handled = false
+        for provider in info.itemProviders(for: [UTType.fileURL]) {
+            Self.loadURL(provider) { url in onFileURLs([url]) }
+            handled = true
+        }
+        for provider in info.itemProviders(for: [UTType.image]) where !handled {
+            Self.loadBitmap(provider) { onImage($0, provider.suggestedName) }
+            handled = true
+        }
+        for provider in info.itemProviders(for: [UTType.url]) where !handled {
+            Self.loadURL(provider) { url in
+                if url.isFileURL { onFileURLs([url]) } else { onWebURLs([url]) }
+            }
+            handled = true
+        }
+        return handled
+    }
+
+    nonisolated private static func loadURL(_ provider: NSItemProvider, deliver: @escaping (URL) -> Void) {
+        nonisolated(unsafe) let deliver = deliver
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            guard let url else { return }
+            DispatchQueue.main.async { deliver(url) }
+        }
+    }
+
+    nonisolated private static func loadBitmap(_ provider: NSItemProvider, deliver: @escaping (Data) -> Void) {
+        nonisolated(unsafe) let deliver = deliver
+        // Browsers offer the bitmap as tiff/png/jpeg data rather than a
+        // bridgeable object; normalize to PNG for a stable import format.
+        let imageType = provider.registeredTypeIdentifiers
+            .first { UTType($0)?.conforms(to: .image) == true }
+        guard let imageType else { return }
+        provider.loadDataRepresentation(forTypeIdentifier: imageType) { data, _ in
+            guard let data else { return }
+            let png = NSImage(data: data).flatMap { image -> Data? in
+                guard let tiff = image.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff) else { return nil }
+                return rep.representation(using: .png, properties: [:])
+            }
+            DispatchQueue.main.async { deliver(png ?? data) }
+        }
+    }
+}
+
 /// Drop target that files asset drags and still imports dropped Finder URLs
 /// (folders keep their drop-to-import behavior).
 struct AssetDropDelegate: DropDelegate {

@@ -881,11 +881,11 @@ struct LibraryView: View {
         .id(model.scope)
         .transition(.opacity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .dropDestination(for: URL.self) { urls, _ in
-            guard !model.isImporting, !urls.isEmpty else { return false }
-            Task { await model.importURLs(urls) }
-            return true
-        } isTargeted: { isDropTarget = $0 }
+        .onDrop(of: [UTType.fileURL, .image, .url], delegate: WebDropDelegate(
+            onFileURLs: { urls in Task { await model.importURLs(urls) } },
+            onImage: { data, name in model.importDroppedImageData(data, suggestedName: name) },
+            onWebURLs: { urls in model.importWebImages(urls: urls) },
+            isTargeted: { isDropTarget = $0 }))
     }
 
     private var assetListScroll: some View {

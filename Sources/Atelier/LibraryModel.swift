@@ -424,7 +424,56 @@ final class LibraryModel {
         }
     }
 
-    func importURLs(_ urls: [URL], into folder: UUID? = nil) async {
+    // MARK: Browser drops
+
+    /// Image bitmap dragged straight from a browser page: written to a temp
+    /// file and imported as a MANAGED copy (there is no durable source file
+    /// to reference).
+    func importDroppedImageData(_ data: Data, suggestedName: String?) {
+        let base = Self.dropSafeName(suggestedName) ?? "Image \(Date().formatted(.dateTime.year().month().day().hour().minute().second()))"
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent(base).appendingPathExtension("png")
+        do { try data.write(to: temp) } catch { errorMessage = error.localizedDescription; return }
+        Task {
+            await importURLs([temp], forceCopy: true)
+            try? FileManager.default.removeItem(at: temp)
+        }
+    }
+
+    /// Remote image URLs (dragged links): downloaded, then imported as
+    /// managed copies.
+    func importWebImages(urls: [URL]) {
+        Task {
+            var temps: [URL] = []
+            for url in urls {
+                status = "Downloading \(url.lastPathComponent.isEmpty ? "image" : url.lastPathComponent)…"
+                do {
+                    let (data, response) = try await URLSession.shared.data(from: url)
+                    let ext = UTType(mimeType: response.mimeType ?? "")?.preferredFilenameExtension
+                        ?? (url.pathExtension.isEmpty ? "png" : url.pathExtension)
+                    let base = Self.dropSafeName(url.lastPathComponent) ?? "Image \(temps.count + 1)"
+                    let temp = FileManager.default.temporaryDirectory
+                        .appendingPathComponent(base).appendingPathExtension(ext)
+                    try data.write(to: temp)
+                    temps.append(temp)
+                } catch {
+                    errorMessage = "Couldn't download \(url.absoluteString): \(error.localizedDescription)"
+                }
+            }
+            guard !temps.isEmpty else { return }
+            await importURLs(temps, forceCopy: true)
+            temps.forEach { try? FileManager.default.removeItem(at: $0) }
+        }
+    }
+
+    private static func dropSafeName(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty, raw != "/" else { return nil }
+        let cleaned = raw.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let base = (cleaned as NSString).deletingPathExtension
+        return base.isEmpty ? nil : base
+    }
+
+    func importURLs(_ urls: [URL], into folder: UUID? = nil, forceCopy: Bool = false) async {
         guard !isImporting else { return }
         isImporting = true
         importProgress = 0
@@ -448,7 +497,8 @@ final class LibraryModel {
         for (index, url) in files.enumerated() {
             status = "Importing \(index + 1) of \(files.count) · \(url.lastPathComponent)"
             do {
-                switch try await repository.importFile(url, folderID: folderID, reference: automationSettings.referencesOnImport) {
+                switch try await repository.importFile(url, folderID: folderID,
+                    reference: forceCopy ? false : automationSettings.referencesOnImport) {
                 case .imported(let asset):
                     withAnimation(.spring(duration: 0.35, bounce: 0.12)) {
                         assets.insert(asset, at: 0)
