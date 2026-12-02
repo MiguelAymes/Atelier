@@ -4,6 +4,49 @@ import SwiftUI
 import WebKit
 
 /// AppKit keeps playback out of AVKit's SwiftUI bridge, which crashed in the full preview.
+/// Paused AVPlayerLayer surface that seeks whenever the hover fraction
+/// changes — the video scrubs under the cursor, Eagle-style.
+struct ScrubVideoView: NSViewRepresentable {
+    let player: AVQueuePlayer
+    let fraction: CGFloat
+
+    func makeNSView(context: Context) -> ScrubVideoSurface {
+        ScrubVideoSurface(player: player)
+    }
+
+    func updateNSView(_ view: ScrubVideoSurface, context: Context) {
+        view.scrub(to: Double(fraction))
+    }
+}
+
+final class ScrubVideoSurface: NSView {
+    private let player: AVQueuePlayer
+
+    init(player: AVQueuePlayer) {
+        self.player = player
+        super.init(frame: .zero)
+        wantsLayer = true
+        let videoLayer = AVPlayerLayer(player: player)
+        videoLayer.videoGravity = .resizeAspect
+        layer = videoLayer
+        player.pause()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func scrub(to fraction: Double) {
+        let seconds = player.currentItem?.duration.seconds ?? 0
+        guard seconds.isFinite, seconds > 0 else { return }
+        let clamped = min(max(fraction, 0), 1)
+        let target = CMTime(seconds: seconds * clamped, preferredTimescale: 600)
+        let now = player.currentTime()
+        guard abs(target.seconds - now.seconds) > 0.05 else { return }
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+}
+
 struct HoverVideoView: NSViewRepresentable {
     let url: URL
 

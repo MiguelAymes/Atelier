@@ -299,3 +299,24 @@ struct Fixture {
     #expect(await fixture.repository.repairThumbnail(for: asset))
     #expect(try Data(contentsOf: thumbnail).count > 0)
 }
+
+@Test func smartFoldersRoundTripThroughTheDatabase() async throws {
+    let fixture = try Fixture()
+    defer { fixture.clean() }
+    var folder = SmartFolder(name: "Poster refs", query: "poster", kindRawValue: "image",
+        colorHex: "#4C634D", grayscale: false, tags: ["brutalism", "swiss"], matchAllTags: false, minRating: 3)
+    try await fixture.repository.saveSmartFolder(folder)
+    var loaded = try await fixture.repository.smartFolders()
+    #expect(loaded == [folder])
+
+    folder.name = "Poster references"
+    folder.matchAllTags = true
+    try await fixture.repository.saveSmartFolder(folder)
+    loaded = try await fixture.repository.smartFolders()
+    #expect(loaded.count == 1)
+    #expect(loaded.first?.name == "Poster references")
+    #expect(loaded.first?.matchAllTags == true)
+
+    try await fixture.repository.deleteSmartFolder(id: folder.id)
+    #expect(try await fixture.repository.smartFolders().isEmpty)
+}

@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import AppKit
 import QuickLook
 import UniformTypeIdentifiers
@@ -188,6 +189,10 @@ struct LibraryView: View {
     @State private var filterChipsWidth: CGFloat = 0
     @State private var filterFrames: [String: CGRect] = [:]
     @State private var pillModel = FilterPillModel()
+    @State private var presentSaveSmart = false
+    @State private var saveSmartFolderName = ""
+    @State private var presentBatchRename = false
+    @State private var renamePattern = "{name}"
     @State private var scrollPosition = ScrollPosition()
     @State private var autoscrollTask: Task<Void, Never>? = nil
     @State private var cardFrames: [UUID: CGRect] = [:]
@@ -205,6 +210,7 @@ struct LibraryView: View {
                 header
                 Divider()
                 filters
+                if !model.selectedTags.isEmpty || model.minRating > 0 { activeTagChipsRow }
                 selectionBar
                 assetBrowser
                 footer
@@ -292,6 +298,8 @@ struct LibraryView: View {
                 + (referenced > 0 ? "\(referenced) referenced \(referenced == 1 ? "file stays" : "files stay") untouched on disk. " : "")
                 + (managed > 0 ? "\(managed) library \(managed == 1 ? "copy moves" : "copies move") to the Finder Trash, so a mistake is recoverable there. " : ""))
         }
+        .sheet(isPresented: $presentSaveSmart) { saveSmartFolderSheet }
+        .sheet(isPresented: $presentBatchRename) { batchRenameSheet }
         .sheet(isPresented: $model.presentNewFolder) {
             VStack(alignment: .leading, spacing: 20) {
                 Label("New folder", systemImage: "folder.badge.plus").font(.title2.weight(.medium))
@@ -323,6 +331,7 @@ struct LibraryView: View {
             sidebarLibrary
             sidebarCategories
             sidebarFolders
+            sidebarSmartFolders
             sidebarTags
         }.padding(.horizontal, 12)
     }
@@ -402,7 +411,22 @@ struct LibraryView: View {
     @ViewBuilder
     private var sidebarTags: some View {
         if !model.tags.isEmpty {
-            EyebrowLabel("TAGS").padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
+            HStack {
+                EyebrowLabel("TAGS")
+                Spacer()
+                if model.selectedTags.count > 1 {
+                    Picker("", selection: $model.tagMatchAll) {
+                        Text("All").tag(true)
+                        Text("Any").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .controlSize(.mini)
+                    .frame(width: 78)
+                    .help(model.tagMatchAll
+                        ? "Showing assets that carry EVERY selected tag"
+                        : "Showing assets that carry ANY selected tag")
+                }
+            }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
             ForEach(model.tags, id: \.self) { tag in
                 tagRow(tag)
             }
@@ -410,11 +434,43 @@ struct LibraryView: View {
     }
 
     private func tagRow(_ tag: String) -> some View {
-        navigationRow(tag, symbol: "number", scope: .tag(tag),
-            drop: AssetDropDelegate(
-                onAssets: { ids in model.tagAssets(ids, with: tag) },
-                onImportURLs: { urls in model.tagAssets(model.assetIDs(forURLs: urls), with: tag) },
-                acceptsImport: false))
+        TagRow(label: tag, model: model, drop: AssetDropDelegate(
+            onAssets: { ids in model.tagAssets(ids, with: tag) },
+            onImportURLs: { urls in model.tagAssets(model.assetIDs(forURLs: urls), with: tag) },
+            acceptsImport: false))
+    }
+
+    @ViewBuilder
+    private var sidebarSmartFolders: some View {
+        if !model.smartFolders.isEmpty {
+            HStack {
+                EyebrowLabel("SMART FOLDERS")
+                Spacer()
+            }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
+            ForEach(model.smartFolders) { folder in
+                smartFolderRow(folder)
+            }
+        }
+    }
+
+    private func smartFolderRow(_ folder: SmartFolder) -> some View {
+        Button { model.applySmartFolder(folder) } label: {
+            HStack(spacing: 11) {
+                Image(systemName: "sparkle.magnifyingglass").font(.system(size: 13)).frame(width: 17)
+                Text(folder.name).font(.system(size: 12)).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(model.count(forSmart: folder).formatted()).font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(palette.secondary)
+            }.padding(.horizontal, 13).padding(.vertical, 10)
+                .background(palette.selected.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("Apply saved search: \(folder.name)")
+        .contextMenu {
+            Button(role: .destructive) { model.deleteSmartFolder(folder) } label: {
+                Label("Delete Smart Folder…", systemImage: "trash")
+            }
+        }
     }
 
     private var sidebar: some View {
@@ -534,6 +590,21 @@ struct LibraryView: View {
                 Picker("Sort by", selection: $model.sort) { ForEach(AssetSort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
             } label: { Image(systemName: "arrow.up.arrow.down").font(.system(size: 12)) }
                 .menuStyle(.borderlessButton).fixedSize().help("Sort assets").accessibilityLabel("Sort assets")
+            Menu {
+                Button("Any rating") { model.minRating = 0 }
+                Divider()
+                ForEach(1...5, id: \.self) { stars in
+                    Button("\(String(repeating: "★", count: stars))\(String(repeating: "☆", count: 5 - stars)) and up") {
+                        model.minRating = stars
+                    }
+                }
+            } label: {
+                Image(systemName: model.minRating > 0 ? "star.fill" : "star")
+                    .font(.system(size: 12))
+                    .foregroundStyle(model.minRating > 0 ? palette.accent : palette.secondary)
+            }.menuStyle(.borderlessButton).fixedSize()
+                .help("Filter by minimum rating · rate selected assets with keys 1–5, 0 clears")
+                .accessibilityLabel("Rating filter")
             Button { model.showInspector.toggle() } label: {
                 Image(systemName: "sidebar.right").font(.system(size: 14))
             }.buttonStyle(PressScale()).padding(.leading, 10).help("Toggle inspector · ⌥⌘I").accessibilityLabel("Toggle inspector")
@@ -778,6 +849,12 @@ struct LibraryView: View {
                 .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
                 .onKeyPress(.downArrow) { moveSelectionVertical(down: true); return .handled }
                 .onKeyPress(.upArrow) { moveSelectionVertical(down: false); return .handled }
+                .onKeyPress(KeyEquivalent("1")) { model.rateSelected(1); return .handled }
+                .onKeyPress(KeyEquivalent("2")) { model.rateSelected(2); return .handled }
+                .onKeyPress(KeyEquivalent("3")) { model.rateSelected(3); return .handled }
+                .onKeyPress(KeyEquivalent("4")) { model.rateSelected(4); return .handled }
+                .onKeyPress(KeyEquivalent("5")) { model.rateSelected(5); return .handled }
+                .onKeyPress(KeyEquivalent("0")) { model.rateSelected(0); return .handled }
                 .coordinateSpace(name: "gridArea")
                 .overlay(alignment: .trailing) { indexScrubber() }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
@@ -874,6 +951,105 @@ struct LibraryView: View {
         } isTargeted: { isDropTarget = $0 }
     }
 
+    /// Active combination filters — shown only while a multi-tag selection
+    /// or rating floor is set, because that state is otherwise invisible.
+    private var activeTagChipsRow: some View {
+        HStack(spacing: 6) {
+            ForEach(model.selectedTags.sorted(), id: \.self) { tag in
+                filterTagChip(tag)
+            }
+            if model.selectedTags.count > 1 {
+                Text(model.tagMatchAll ? "match all" : "match any")
+                    .font(.system(size: 9, weight: .medium)).foregroundStyle(palette.secondary)
+            }
+            if model.minRating > 0 {
+                HStack(spacing: 4) {
+                    Text(String(repeating: "★", count: model.minRating)).foregroundStyle(palette.accent)
+                    Button { model.minRating = 0 } label: {
+                        Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
+                    }.buttonStyle(PressScale()).foregroundStyle(palette.secondary)
+                        .frame(width: 14, height: 14).contentShape(Rectangle())
+                        .accessibilityLabel("Clear rating filter")
+                }
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .background(palette.selected.opacity(0.6), in: Capsule())
+            }
+            Spacer(minLength: 0)
+            Button("Save as smart folder") { saveSmartFolderName = ""; presentSaveSmart = true }
+                .font(.system(size: 10, weight: .medium)).foregroundStyle(palette.secondary)
+                .buttonStyle(PressScale())
+                .help("Save the current filters as a sidebar smart folder")
+        }
+        .padding(.horizontal, 25).padding(.top, 6).padding(.bottom, 1)
+    }
+
+    private var saveSmartFolderSheet: some View {
+        VStack(spacing: 14) {
+            Text("Save Smart Folder").font(.system(size: 16, weight: .medium))
+            TextField("Name", text: $saveSmartFolderName).textFieldStyle(.roundedBorder)
+            Text("Snapshots the current search, tags, type, color, and rating filters into the sidebar.")
+                .font(.system(size: 10)).foregroundStyle(palette.secondary)
+            HStack {
+                Button("Cancel", role: .cancel) { presentSaveSmart = false }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    let name = saveSmartFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !name.isEmpty { model.createSmartFolder(named: name) }
+                    presentSaveSmart = false
+                }.keyboardShortcut(.defaultAction).disabled(saveSmartFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }.padding(24).frame(width: 360)
+    }
+
+    private var batchRenameSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Batch Rename").font(.system(size: 16, weight: .medium))
+            TextField("Pattern", text: $renamePattern).textFieldStyle(.roundedBorder)
+            HStack(spacing: 6) {
+                ForEach(LibraryModel.renameTokens, id: \.0) { token, description in
+                    Button(token) { renamePattern += token }
+                        .buttonStyle(.borderless).font(.system(size: 10, design: .monospaced))
+                        .help(description)
+                }
+            }
+            renamePreview
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { presentBatchRename = false }.keyboardShortcut(.cancelAction)
+                Button("Rename \(model.selectedIDs.count)") {
+                    model.renameAssets(Array(model.selectedIDs), pattern: renamePattern)
+                    presentBatchRename = false
+                }.keyboardShortcut(.defaultAction).disabled(model.selectedIDs.isEmpty)
+            }
+        }.padding(24).frame(width: 420)
+    }
+
+    @ViewBuilder private var renamePreview: some View {
+        if let first = model.visibleAssets.first(where: { model.selectedIDs.contains($0.id) }) {
+            let preview = model.renderedRename(renamePattern, for: first, index: 0)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Preview").font(.system(size: 9, weight: .medium)).foregroundStyle(palette.secondary)
+                Text(first.name).font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary)
+                Text("→  \(preview.isEmpty ? "(empty)" : preview)").font(.system(size: 11, design: .monospaced))
+            }
+        }
+    }
+
+    private func filterTagChip(_ tag: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "number").font(.system(size: 9))
+            Text(tag).font(.system(size: 10)).lineLimit(1)
+            Button { model.toggleTag(tag) } label: {
+                Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
+            }
+            .buttonStyle(PressScale()).foregroundStyle(palette.secondary)
+            .frame(width: 14, height: 14).contentShape(Rectangle())
+            .accessibilityLabel("Remove tag \(tag) from filter")
+        }
+        .padding(.horizontal, 9).padding(.vertical, 4)
+        .background(palette.selected.opacity(0.6), in: Capsule())
+        .foregroundStyle(palette.ink)
+    }
+
     private var selectionBar: some View {
         HStack(spacing: 14) {
             Button("Select all") { model.selectAllVisibleAssets(); gridFocused = true }
@@ -888,6 +1064,11 @@ struct LibraryView: View {
             Spacer(minLength: 8)
             Text("\(model.selectedIDs.count.formatted()) selected")
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary)
+            if model.scope != .trash, !model.selectedIDs.isEmpty {
+                Button { renamePattern = "{name}"; presentBatchRename = true } label: {
+                    Label("Rename…", systemImage: "pencil")
+                }.help("Batch rename the selected assets with a pattern")
+            }
             if model.scope == .trash {
                 Button { model.restoreSelected() } label: { Label("Restore selected", systemImage: "arrow.uturn.backward") }
                     .disabled(model.selectedIDs.isEmpty)
@@ -1430,6 +1611,43 @@ private struct FilterChip: View {
     }
 }
 
+/// A tag row that toggles membership in the multi-tag filter (click to
+/// add/remove; combination semantics live in `tagMatchAll`).
+private struct TagRow: View {
+    let label: String
+    let model: LibraryModel
+    var drop: AssetDropDelegate? = nil
+    @Environment(\.palette) private var palette
+    @State private var isHovered = false
+    @State private var isDropTargeted = false
+
+    private var selected: Bool { model.selectedTags.contains(label) }
+
+    var body: some View {
+        Button { model.toggleTag(label) } label: {
+            HStack(spacing: 11) {
+                Image(systemName: selected ? "number.circle.fill" : "number").font(.system(size: 13)).frame(width: 17)
+                Text(label).font(.system(size: 12, weight: selected ? .medium : .regular)).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(model.count(for: .tag(label)).formatted()).font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(palette.secondary)
+            }.padding(.horizontal, 13).padding(.vertical, 10)
+                .background(background, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+                .onHover { isHovered = $0 }
+        }
+        .buttonStyle(.plain).help("Toggle tag filter: \(label)")
+        .modifier(NavigationRowDrop(drop: drop, isTargeted: $isDropTargeted))
+    }
+
+    private var background: Color {
+        if isDropTargeted { return palette.accent.opacity(0.35) }
+        if selected { return palette.selected.opacity(0.55) }
+        if isHovered { return palette.selected.opacity(0.35) }
+        return .clear
+    }
+}
+
 /// Sidebar row with its hover and drop state held locally — the old shared
 /// @State re-evaluated the whole window on every sidebar hover.
 private struct NavigationRow: View {
@@ -1595,6 +1813,12 @@ struct AssetCard: View, Equatable {
                     Image(systemName: asset.kind.symbol).font(.system(size: 11))
                         .padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5)).padding(8)
                 }
+                if asset.rating > 0 {
+                    Text(String(repeating: "★", count: asset.rating))
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(palette.accent)
+                        .padding(5).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5)).padding(6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                }
                 if analysisState != .idle {
                     AssetAnalysisBadge(state: analysisState)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1749,11 +1973,29 @@ struct ThumbnailView: View {
     @State private var playbackDelay: Task<Void, Never>?
     @State private var isHoveringVideo = false
     @State private var isVideoPlaying = false
+    // Eagle-style scrubbing: hovering a (non-WebM) video thumbnail seeks by
+    // mouse position instead of autoplaying. The player lives here so it
+    // survives the whole hover session; the fraction is @State so each move
+    // re-seeks the representable.
+    @State private var videoScrubPlayer: AVQueuePlayer?
+    @State private var videoScrubFraction: CGFloat = 0
     @State private var isGIFPlaying = false
     @Environment(\.palette) private var palette
 
     private var canPlayVideoOnHover: Bool {
         asset.kind == .video && ["MP4", "MOV", "M4V", "WEBM"].contains(asset.fileExtension)
+    }
+
+    /// Creates the scrub player paused at the start of its timeline.
+    private func beginVideoScrub(url: URL) {
+        isVideoPlaying = false
+        playbackDelay?.cancel()
+        playbackDelay = nil
+        let player = AVQueuePlayer()
+        player.isMuted = true
+        player.replaceCurrentItem(with: AVPlayerItem(url: url))
+        videoScrubFraction = 0
+        videoScrubPlayer = player
     }
 
     private func scheduleVideoPlayback() {
@@ -1772,6 +2014,7 @@ struct ThumbnailView: View {
         lastHoverPoint = nil
         isHoveringVideo = false
         isVideoPlaying = false
+        videoScrubPlayer = nil
         isGIFPlaying = false
     }
 
@@ -1788,7 +2031,11 @@ struct ThumbnailView: View {
                     }.foregroundStyle(palette.secondary)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                 }
-                if isVideoPlaying {
+                if let scrubPlayer = videoScrubPlayer {
+                    ScrubVideoView(player: scrubPlayer, fraction: videoScrubFraction)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .allowsHitTesting(false)
+                } else if isVideoPlaying {
                     Group {
                         if asset.fileExtension == "WEBM" { HoverWebMView(url: repository.fileURL(for: asset)) }
                         else { HoverVideoView(url: repository.fileURL(for: asset)) }
@@ -1805,14 +2052,9 @@ struct ThumbnailView: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location):
-                    if asset.kind == .video {
-                        isHoveringVideo = true
-                        let moved = lastHoverPoint.map { hypot($0.x - location.x, $0.y - location.y) > 1.5 } ?? false
-                        lastHoverPoint = location
-                        if moved {
-                            isVideoPlaying = false
-                            scheduleVideoPlayback()
-                        }
+                    if asset.kind == .video, geometry.size.width > 0 {
+                        if videoScrubPlayer == nil { beginVideoScrub(url: repository.fileURL(for: asset)) }
+                        videoScrubFraction = min(1, max(0, location.x / geometry.size.width))
                     }
                 case .ended:
                     stopHover()
@@ -1824,7 +2066,13 @@ struct ThumbnailView: View {
                 if asset.fileExtension == "GIF" { isGIFPlaying = true }
                 else if asset.kind == .video {
                     isHoveringVideo = true
-                    if playbackDelay == nil && !isVideoPlaying { scheduleVideoPlayback() }
+                    if asset.fileExtension == "WEBM" {
+                        // WebM runs through WebKit, which cannot seek on
+                        // demand — keep the delayed autoplay for it.
+                        if playbackDelay == nil && !isVideoPlaying { scheduleVideoPlayback() }
+                    } else if videoScrubPlayer == nil {
+                        beginVideoScrub(url: repository.fileURL(for: asset))
+                    }
                 }
             } else { stopHover() }
         }

@@ -80,6 +80,20 @@ public actor LibraryRepository {
         try database.execute("DELETE FROM folders WHERE id = ?", values: [id.uuidString])
     }
 
+    public func smartFolders() throws -> [SmartFolder] {
+        try database.rows("SELECT payload FROM smartfolders ORDER BY name COLLATE NOCASE")
+            .compactMap { try? decoder.decode(SmartFolder.self, from: Data($0[0].utf8)) }
+    }
+
+    public func saveSmartFolder(_ folder: SmartFolder) throws {
+        try database.execute("INSERT INTO smartfolders (id, name, payload) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, payload = excluded.payload",
+            values: [folder.id.uuidString, folder.name, String(data: try encoder.encode(folder), encoding: .utf8) ?? "{}" ])
+    }
+
+    public func deleteSmartFolder(id: UUID) throws {
+        try database.execute("DELETE FROM smartfolders WHERE id = ?", values: [id.uuidString])
+    }
+
     /// Permanently deletes assets: the database row, the managed original,
     /// and the thumbnail. Unrecoverable — callers confirm with the user and
     /// should only pass assets that are in the Trash. Deleting the row also
