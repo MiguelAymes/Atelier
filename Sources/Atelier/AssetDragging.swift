@@ -51,25 +51,18 @@ private final class FileURLCollector: @unchecked Sendable {
     }
 }
 
-/// Imports drags that arrive without file URLs: images dragged straight
-/// from a browser page (bitmap data), remote image URLs, and — for Firefox,
-/// which offers no bitmap at all — the image URL as plain text.
+/// Browser-flavored drops: image bitmaps (Safari/Chrome), remote URLs,
+/// and Firefox's plain-text image URL. File-URL drops are NOT handled here
+/// — the grid's native dropDestination(for: URL.self) owns them, and that
+/// SwiftUI-managed path has no NSItemProvider callbacks of ours to trip
+/// the isolation asserts that kept crashing Finder drags.
 ///
-/// CONCURRENCY CONTRACT (the drag saga's hard-won rule): every handler is a
-/// STORED property whose closure literal is formed in the view's @MainActor
-/// body — exactly like AssetDropDelegate.onAssets, which is proven in
-/// production. performDrop passes only those stored properties to the
-/// nonisolated loaders; closure literals formed INSIDE performDrop carry
-/// MainActor isolation and assert at entry on NSItemProvider's background
-/// queue, no matter how they are rebound.
+/// CONCURRENCY CONTRACT (drag saga rule): handlers are STORED properties
+/// whose literals are formed in the view body; performDrop forms no
+/// closures of its own.
 struct WebDropDelegate: DropDelegate {
-    var onFileURLs: ([URL]) -> Void
     var onImage: (Data, String?) -> Void
     var onWebURLs: ([URL]) -> Void
-    /// Single-URL router: file URLs import, remote URLs download.
-    var routeURL: (URL) -> Void
-    /// Plain-text router (Firefox): parses an http(s) image URL.
-    var routeText: (String) -> Void
     var isTargeted: (Bool) -> Void
 
     func validateDrop(info: DropInfo) -> Bool { true }
@@ -80,39 +73,44 @@ struct WebDropDelegate: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         isTargeted(false)
-        // Route on REGISTERED identifiers; DropInfo only offers typed
-        // queries, so ask for the concrete flavors and de-duplicate.
         var seen = Set<ObjectIdentifier>()
-        let providers = [UTType.fileURL, .png, .tiff, .jpeg, .url, .text, .utf8PlainText]
+        let providers = [UTType.png, .tiff, .jpeg, .url, .text, .utf8PlainText]
             .flatMap { info.itemProviders(for: [$0]) }
             .filter { seen.insert(ObjectIdentifier($0)).inserted }
         var handled = false
         for provider in providers {
             let types = provider.registeredTypeIdentifiers
-            if types.contains(UTType.fileURL.identifier) {
-                Self.loadURL(provider, deliver: routeURL)
-            } else if types.contains(where: { UTType($0)?.conforms(to: .image) == true }) {
+            if types.contains(where: { UTType($0)?.conforms(to: .image) == true }) {
                 Self.loadBitmap(provider, deliver: onImage)
             } else if types.contains(UTType.url.identifier) {
-                Self.loadURL(provider, deliver: routeURL)
+                Self.loadRemoteURL(provider, deliver: onWebURLs)
             } else if types.contains(where: { UTType($0)?.conforms(to: .text) == true }) {
-                Self.loadText(provider, deliver: routeText)
+                Self.loadText(provider, deliver: onWebURLs, parser: Self.httpURL)
             } else { continue }
             handled = true
         }
         return handled
     }
 
-    nonisolated private static func loadURL(_ provider: NSItemProvider, deliver: @escaping (URL) -> Void) {
+    /// Parses an http(s) URL from a plain-text payload; nil ignores it.
+    nonisolated private static func httpURL(_ text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
+    }
+
+    nonisolated private static func loadRemoteURL(_ provider: NSItemProvider, deliver: @escaping ([URL]) -> Void) {
         nonisolated(unsafe) let deliver = deliver
         _ = provider.loadObject(ofClass: URL.self) { url, _ in
-            guard let url else { return }
-            DispatchQueue.main.async { deliver(url) }
+            guard let url, !url.isFileURL else { return }
+            DispatchQueue.main.async { deliver([url]) }
         }
     }
 
-    nonisolated private static func loadText(_ provider: NSItemProvider, deliver: @escaping (String) -> Void) {
+    nonisolated private static func loadText(_ provider: NSItemProvider, deliver: @escaping ([URL]) -> Void, parser: @escaping (String) -> URL?) {
         nonisolated(unsafe) let deliver = deliver
+        nonisolated(unsafe) let parser = parser
         let type = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .text) == true }
         guard let type else { return }
         provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
@@ -120,7 +118,8 @@ struct WebDropDelegate: DropDelegate {
             let text = String(data: data, encoding: .utf8)
                 ?? String(data: data, encoding: .utf16LittleEndian)
                 ?? String(decoding: data, as: UTF8.self)
-            DispatchQueue.main.async { deliver(text) }
+            guard let url = parser(text) else { return }
+            DispatchQueue.main.async { deliver([url]) }
         }
     }
 
