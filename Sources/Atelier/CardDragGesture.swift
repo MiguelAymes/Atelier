@@ -1,0 +1,244 @@
+import SwiftUI
+import AppKit
+import AtelierCore
+
+/// Gesture-driven card reorder for the grid in Custom sort — the
+/// SwiftPieces ReorderList choreography, generalized to a wrapping grid:
+/// hold briefly to lift, the card follows the cursor 1:1 as a floating
+/// copy, the cards between origin and target shift aside one slot on a
+/// spring, and release settles the card into the gap before the order is
+/// committed. The data never moves during the drag — every motion is a
+/// transform, so no layout or model publishes happen until the drop.
+@MainActor
+final class CardDragModel: ObservableObject {
+    struct Carry: Equatable {
+        let id: UUID
+        let frame: CGRect        // origin slot, gridArea space
+        let grabOffset: CGPoint  // cursor inside the card at lift
+    }
+
+    /// What the drag carries; non-nil for the whole drag.
+    @Published var carry: Carry?
+    /// Cursor in gridArea space. Observed by the float only — the cards
+    /// never read it (the marquee/filter-pill isolation lesson).
+    @Published var cursor: CGPoint = .zero
+    /// Slot the card lands in if released now. Drives the shifts.
+    @Published var target: Int?
+    /// Where the float is heading on release; nil while tracking 1:1.
+    @Published var settleAt: CGPoint?
+
+    var fromIndex: Int = 0
+    /// browserAssets ids and their gridArea frames, snapshotted at lift.
+    /// Unrendered (lazy) cards carry zero-rects and never match.
+    var order: [UUID] = []
+    var frames: [CGRect] = []
+
+    static let snap = Animation.spring(duration: 0.32, bounce: 0.25)
+    static let settle = Animation.spring(duration: 0.42, bounce: 0.38)
+
+    /// The offset one card slides while the gap travels between origin and
+    /// target, read from the static layout: the neighbor's frame IS the
+    /// adjacent slot, wrapping rows included. The dragged card itself and
+    /// everything outside the traveled span stay put.
+    func shift(for index: Int) -> CGSize {
+        guard let target, index != fromIndex else { return .zero }
+        let direction: Int
+        if target > fromIndex {
+            guard index > fromIndex, index <= target else { return .zero }
+            direction = -1  // the span slides back into the vacated origin slot
+        } else {
+            guard index >= target, index < fromIndex else { return .zero }
+            direction = 1
+        }
+        guard frames.indices.contains(index), frames[index].width > 0 else { return .zero }
+        let neighbor = index + direction
+        guard frames.indices.contains(neighbor), frames[neighbor].width > 0 else { return .zero }
+        return CGSize(width: frames[neighbor].minX - frames[index].minX,
+                      height: frames[neighbor].minY - frames[index].minY)
+    }
+}
+
+/// Attaches the lift gesture to one grid card (Custom sort only). A brief
+/// hold arms the drag; a plain click still falls through to the tap
+/// gestures because the sequenced long-press fails on quick release.
+private struct CardDragSource: ViewModifier {
+    let model: LibraryModel
+    let drag: CardDragModel
+    let assetID: UUID
+    let index: Int
+    @Binding var frames: [UUID: CGRect]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.gesture(
+            LongPressGesture(minimumDuration: 0.18)
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("gridArea")))
+                .onChanged { value in
+                    guard case .second(true, .some(let gesture)) = value else { return }
+                    if drag.carry == nil { lift(with: gesture) }
+                    guard drag.carry != nil else { return }
+                    drag.cursor = gesture.location
+                    updateTarget(at: gesture.location)
+                }
+                .onEnded { _ in drop() }
+        )
+    }
+
+    private func lift(with gesture: DragGesture.Value) {
+        let browser = model.browserAssets
+        guard let from = browser.firstIndex(where: { $0.id == assetID }),
+              let frame = frames[assetID], frame.width > 0 else { return }
+        drag.order = browser.map(\.id)
+        drag.frames = drag.order.map { frames[$0] ?? .zero }
+        drag.fromIndex = from
+        drag.target = nil
+        drag.settleAt = nil
+        // The real card leaves the grid (existing hide path); the float is
+        // what the user sees. Selection follows the carried card so the
+        // inspector lands with it.
+        model.draggingIDs = [assetID]
+        model.selectedIDs = [assetID]
+        withAnimation(.easeOut(duration: 0.15)) {
+            drag.carry = CardDragModel.Carry(id: assetID, frame: frame,
+                                             grabOffset: gesture.location - frame.origin)
+            drag.cursor = gesture.location
+        }
+    }
+
+    private func updateTarget(at location: CGPoint) {
+        var hit: Int?
+        for (i, frame) in drag.frames.enumerated() where frame.width > 0 && frame.contains(location) {
+            hit = i
+            break
+        }
+        let next = hit == drag.fromIndex ? nil : hit
+        if next != drag.target {
+            drag.target = next
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+    }
+
+    private func drop() {
+        guard let carry = drag.carry else { return }
+        if let target = drag.target, drag.frames.indices.contains(target), drag.frames[target].width > 0 {
+            // Settle the float into the gap, then commit the move and swap
+            // the real card in — visually nothing jumps.
+            withAnimation(reduceMotion ? .snappy : CardDragModel.settle) {
+                drag.settleAt = drag.frames[target].origin
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(reduceMotion ? 0.2 : 0.45))
+                commit(carry, to: target)
+                finish()
+            }
+        } else {
+            // Cancelled: everything springs home; no data moved.
+            withAnimation(reduceMotion ? .snappy : CardDragModel.snap) {
+                drag.settleAt = carry.frame.origin
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(reduceMotion ? 0.2 : 0.4))
+                finish()
+            }
+        }
+    }
+
+    /// List move semantics decide the final sequence; the battle-tested
+    /// reorder path applies it through the dragged block's successor.
+    private func commit(_ carry: CardDragModel.Carry, to slot: Int) {
+        var sequence = drag.order
+        sequence.move(fromOffsets: IndexSet(integer: drag.fromIndex),
+                      toOffset: slot > drag.fromIndex ? slot + 1 : slot)
+        guard let landed = sequence.firstIndex(of: carry.id) else { return }
+        let after = sequence.index(after: landed)
+        if after < sequence.endIndex {
+            model.reorderAssets([carry.id], before: sequence[after])
+        } else {
+            model.reorderAssetsToEnd([carry.id])
+        }
+    }
+
+    private func finish() {
+        drag.carry = nil
+        drag.target = nil
+        drag.settleAt = nil
+        drag.order = []
+        drag.frames = []
+        model.draggingIDs = []
+    }
+}
+
+/// One card's shift-aside offset. A tiny observer over the drag model so
+/// the cards themselves never re-evaluate during the drag; the wrapped
+/// content is an unchanged view value and SwiftUI skips it.
+struct CardShift: ViewModifier {
+    let drag: CardDragModel
+    let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .offset(drag.shift(for: index))
+            .animation(reduceMotion ? .snappy : CardDragModel.snap, value: drag.target)
+    }
+}
+
+/// The lifted card: a floating copy over the grid that tracks the cursor
+/// 1:1 — tracking is deliberately never animated, so the card stays under
+/// the pointer — and springs to the landing slot on release.
+struct CardDragFloat: View {
+    let model: LibraryModel
+    let drag: CardDragModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let carry = drag.carry,
+           let asset = model.assets.first(where: { $0.id == carry.id }) {
+            let topLeft = drag.settleAt ?? (drag.cursor - carry.grabOffset)
+            AssetCard(asset: asset, repository: model.repository, selected: true,
+                      thumbnailRevision: model.thumbnailRevision, query: model.query,
+                      analysisState: model.analysisState(for: asset),
+                      stackCount: model.stackCount(for: asset))
+                .frame(width: carry.frame.width, height: carry.frame.height)
+                .scaleEffect(reduceMotion ? 1 : 1.03)
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+                .position(x: topLeft.x + carry.frame.width / 2, y: topLeft.y + carry.frame.height / 2)
+                .animation(nil, value: drag.cursor)
+                .animation(drag.settleAt == nil ? nil : (reduceMotion ? .snappy : CardDragModel.settle), value: drag.settleAt)
+                .animation(.easeOut(duration: 0.15), value: drag.carry)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+extension CGPoint {
+    static func - (lhs: CGPoint, rhs: CGPoint) -> CGPoint {
+        CGPoint(x: lhs.x - rhs.x, y: lhs.y - rhs.y)
+    }
+}
+
+/// Routes the grid card's drag by sort mode: Custom sort uses the gesture
+/// reorder (lift, track, shift-aside, settle); every other sort keeps the
+/// native drag for folder/tag filing and Finder exports.
+struct GridDragSystem: ViewModifier {
+    let model: LibraryModel
+    let drag: CardDragModel
+    let asset: Asset
+    let index: Int
+    @Binding var frames: [UUID: CGRect]
+
+    func body(content: Content) -> some View {
+        if model.sort == .custom {
+            content
+                .modifier(CardShift(drag: drag, index: index))
+                .modifier(CardDragSource(model: model, drag: drag, assetID: asset.id, index: index, frames: $frames))
+        } else {
+            content.onDrag {
+                let ids = model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]
+                // The carried cards leave the grid so only the ghost and the gap show.
+                model.dragStarted(ids)
+                return AssetDragging.provider(ids: ids, fileURL: model.repository.fileURL(for: asset))
+            }
+        }
+    }
+}

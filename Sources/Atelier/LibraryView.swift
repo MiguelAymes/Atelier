@@ -198,6 +198,7 @@ struct LibraryView: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var autoscrollTask: Task<Void, Never>? = nil
     @State private var cardFrames: [UUID: CGRect] = [:]
+    @StateObject private var cardDrag = CardDragModel()
 
     /// Reading `model.appearance` here makes the whole window re-render the
     /// moment the theme changes, and feeds the palette to every child view.
@@ -846,13 +847,8 @@ struct LibraryView: View {
                                     withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.preview(asset) }
                                 }
                                 .onTapGesture { model.select(asset); gridFocused = true }
-                                .onDrag {
-                                    let ids = model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]
-                                    // The carried cards leave the grid so only the ghost and the gap show.
-                                    model.dragStarted(ids)
-                                    return AssetDragging.provider(ids: ids, fileURL: model.repository.fileURL(for: asset))
-                                }
-                                .modifier(CardReorderTarget(model: model, assetID: asset.id))
+                                .modifier(GridDragSystem(model: model, drag: cardDrag, asset: asset,
+                                    index: model.browserAssets.firstIndex(where: { $0.id == asset.id }) ?? 0, frames: $cardFrames))
                                 .opacity(model.draggingIDs.contains(asset.id) ? 0 : 1)
                                 .animation(.easeOut(duration: 0.18), value: model.draggingIDs)
                                 .accessibilityElement(children: .ignore)
@@ -891,6 +887,7 @@ struct LibraryView: View {
                 .coordinateSpace(name: "gridArea")
                 .overlay(alignment: .trailing) { indexScrubber() }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
+            .overlay { CardDragFloat(model: model, drag: cardDrag) }
                 // The marquee rect is pinned to content coordinates, so while
                 // auto-scrolling its top edge legitimately moves above the
                 // viewport — clip it to the grid area instead of letting it

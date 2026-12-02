@@ -668,6 +668,22 @@ final class LibraryModel {
         guard reordered != all || persist else { return }
         customOrder = reordered
         guard persist else { return }
+        scheduleOrderSave(reordered)
+    }
+
+    /// The grid drag's drop-at-end case: no successor exists to insert
+    /// before, so the block moves to the very end of the custom order.
+    func reorderAssetsToEnd(_ ids: [UUID]) {
+        guard sort == .custom else { return }
+        let expanded = expandedDragIDs(ids)
+        let all = AssetOrder.normalized(customOrder, available: assets.sorted { $0.added > $1.added }.map(\.id))
+        let reordered = all.filter { !expanded.contains($0) } + all.filter { expanded.contains($0) }
+        guard reordered != all else { return }
+        customOrder = reordered
+        scheduleOrderSave(reordered)
+    }
+
+    private func scheduleOrderSave(_ reordered: [UUID]) {
         let previous = orderSaveTask
         orderSaveTask = Task {
             await previous?.value
