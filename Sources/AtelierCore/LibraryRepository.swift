@@ -189,7 +189,7 @@ public actor LibraryRepository {
             } else if kind == .video {
                 (width, height) = MediaThumbnail.video(source: mediaSource, destination: thumbnail)
             } else if suffix == "pdf" {
-                (width, height) = MediaThumbnail.pdf(source: mediaSource, destination: thumbnail)
+                (width, height, colorHexes) = MediaThumbnail.pdf(source: mediaSource, destination: thumbnail)
             }
             let asset = Asset(id: id, name: source.deletingPathExtension().lastPathComponent,
                 originalName: source.lastPathComponent, storedName: storedName, kind: kind,

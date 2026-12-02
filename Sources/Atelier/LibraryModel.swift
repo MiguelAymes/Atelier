@@ -385,7 +385,10 @@ final class LibraryModel {
     /// existed, using their stored thumbnails. Runs quietly off the main
     /// actor and only fills assets that have no colors yet.
     private func backfillColors() {
-        let pending = assets.filter { $0.kind == .image && ($0.colorHexes ?? []).isEmpty }
+        // PDFs participate too: their first-page thumbnail carries the palette.
+        let pending = assets.filter {
+            ($0.kind == .image || $0.fileExtension == "PDF") && ($0.colorHexes ?? []).isEmpty
+        }
         guard !pending.isEmpty else { return }
         Task { [weak self] in
             var changed = 0
@@ -400,7 +403,7 @@ final class LibraryModel {
                 changed += 1
             }
             if changed > 0, let self {
-                self.status = "Extracted swatch colors from \(changed) \(changed == 1 ? "image" : "images")."
+                self.status = "Extracted swatch colors from \(changed) \(changed == 1 ? "asset" : "assets")."
             }
         }
     }

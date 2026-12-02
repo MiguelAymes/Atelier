@@ -291,6 +291,8 @@ struct Fixture {
     #expect(asset.kind == .document)
     #expect(asset.width == 400)
     #expect(asset.height == 300)
+    // The first page's palette feeds the color filter.
+    #expect((asset.colorHexes ?? []).count >= 1)
     let thumbnail = fixture.repository.thumbnailURL(for: asset)
     #expect(FileManager.default.fileExists(atPath: thumbnail.path))
     #expect(try Data(contentsOf: thumbnail).count > 0)
