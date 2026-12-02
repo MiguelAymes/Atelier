@@ -17,7 +17,6 @@ struct AnimatedImagePreviewView: View {
             }.padding(16)
             AnimatedImageWebView(url: url).frame(minWidth: 720, minHeight: 440)
         }
-        .background(Color.black.opacity(0.9))
         .dragToDismiss(onClose)
     }
 }
@@ -26,19 +25,28 @@ private struct AnimatedImageWebView: NSViewRepresentable {
     let url: URL
 
     func makeNSView(context: Context) -> WKWebView {
-        let view = WKWebView()
-        view.setValue(false, forKey: "drawsBackground")
-        // Loading the file directly renders top-left on a white page; the
-        // wrapper centers the image on the viewer's near-black letterbox.
-        let html = """
-        <!DOCTYPE html><html><head><style>
-        html, body { margin: 0; height: 100%; background: transparent; }
-        body { display: flex; align-items: center; justify-content: center; }
-        img { max-width: 100%; max-height: 100vh; }
-        </style></head>
-        <body><img src="\(url.absoluteString)" alt=""></body></html>
+        let configuration = WKWebViewConfiguration()
+        // A loadHTMLString wrapper cannot read a local file through its
+        // <img src="file://…"> tag. Load the image with WebKit's file access
+        // API, then style the image document it creates.
+        let style = """
+        const style = document.createElement('style');
+        style.textContent = `
+            html, body { width: 100%; height: 100%; margin: 0 !important;
+                background: transparent !important; overflow: hidden; }
+            body { display: flex !important; align-items: center !important;
+                justify-content: center !important; }
+            img { display: block; max-width: 100vw !important;
+                max-height: 100vh !important; object-fit: contain !important;
+                margin: auto !important; }
+        `;
+        document.head.appendChild(style);
         """
-        view.loadHTMLString(html, baseURL: url.deletingLastPathComponent())
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: style, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.setValue(false, forKey: "drawsBackground")
+        view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         return view
     }
 

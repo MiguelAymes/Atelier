@@ -294,4 +294,8 @@ struct Fixture {
     let thumbnail = fixture.repository.thumbnailURL(for: asset)
     #expect(FileManager.default.fileExists(atPath: thumbnail.path))
     #expect(try Data(contentsOf: thumbnail).count > 0)
+    // Older PDF entries predate page thumbnails. Rebuild one when it is absent.
+    try FileManager.default.removeItem(at: thumbnail)
+    #expect(await fixture.repository.repairThumbnail(for: asset))
+    #expect(try Data(contentsOf: thumbnail).count > 0)
 }
