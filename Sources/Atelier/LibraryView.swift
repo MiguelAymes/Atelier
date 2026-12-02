@@ -847,10 +847,14 @@ struct LibraryView: View {
                                 }
                                 .onTapGesture { model.select(asset); gridFocused = true }
                                 .onDrag {
-                                    AssetDragging.provider(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id],
-                                        fileURL: model.repository.fileURL(for: asset))
+                                    let ids = model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]
+                                    // The carried cards leave the grid so only the ghost and the gap show.
+                                    model.dragStarted(ids)
+                                    return AssetDragging.provider(ids: ids, fileURL: model.repository.fileURL(for: asset))
                                 }
                                 .modifier(CardReorderTarget(model: model, assetID: asset.id))
+                                .opacity(model.draggingIDs.contains(asset.id) ? 0 : 1)
+                                .animation(.easeOut(duration: 0.18), value: model.draggingIDs)
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("\(asset.name), \(asset.kind.label)\(model.selectedIDs.contains(asset.id) ? ", selected" : "")")
                                 .accessibilityAddTraits(.isButton)
@@ -943,11 +947,14 @@ struct LibraryView: View {
                         }
                         .onTapGesture { model.select(asset); gridFocused = true }
                         .onDrag {
-                            AssetDragging.provider(ids: model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id],
-                                fileURL: model.repository.fileURL(for: asset))
+                            let ids = model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]
+                            model.dragStarted(ids)
+                            return AssetDragging.provider(ids: ids, fileURL: model.repository.fileURL(for: asset))
                         }
                         .contextMenu { assetMenu(asset) }
                         .modifier(CardReorderTarget(model: model, assetID: asset.id))
+                        .opacity(model.draggingIDs.contains(asset.id) ? 0 : 1)
+                        .animation(.easeOut(duration: 0.18), value: model.draggingIDs)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(asset.name), \(asset.kind.label)\(model.selectedIDs.contains(asset.id) ? ", selected" : "")")
                         .accessibilityAddTraits(.isButton)
