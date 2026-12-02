@@ -9,12 +9,14 @@ import WebKit
 struct ScrubVideoView: NSViewRepresentable {
     let player: AVQueuePlayer
     let fraction: CGFloat
+    let playing: Bool
 
     func makeNSView(context: Context) -> ScrubVideoSurface {
         ScrubVideoSurface(player: player)
     }
 
     func updateNSView(_ view: ScrubVideoSurface, context: Context) {
+        view.setPlaying(playing)
         view.scrub(to: Double(fraction))
     }
 }
@@ -35,6 +37,10 @@ final class ScrubVideoSurface: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func setPlaying(_ playing: Bool) {
+        if playing { player.play() } else { player.pause() }
+    }
 
     func scrub(to fraction: Double) {
         let seconds = player.currentItem?.duration.seconds ?? 0

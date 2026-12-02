@@ -1979,6 +1979,9 @@ struct ThumbnailView: View {
     // re-seeks the representable.
     @State private var videoScrubPlayer: AVQueuePlayer?
     @State private var videoScrubFraction: CGFloat = 0
+    // Scrubbing pauses; settling the pointer for ~0.5s resumes playback from
+    // the scrubbed position (moving again pauses and scrubs).
+    @State private var isScrubPlaying = false
     @State private var isGIFPlaying = false
     @Environment(\.palette) private var palette
 
@@ -1986,9 +1989,21 @@ struct ThumbnailView: View {
         asset.kind == .video && ["MP4", "MOV", "M4V", "WEBM"].contains(asset.fileExtension)
     }
 
+    /// After the pointer settles for half a second, playback resumes from
+    /// the scrubbed position; any movement cancels it back to scrubbing.
+    private func scheduleScrubPlay() {
+        playbackDelay?.cancel()
+        playbackDelay = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, isHoveringVideo, videoScrubPlayer != nil else { return }
+            isScrubPlaying = true
+        }
+    }
+
     /// Creates the scrub player paused at the start of its timeline.
     private func beginVideoScrub(url: URL) {
         isVideoPlaying = false
+        isScrubPlaying = false
         playbackDelay?.cancel()
         playbackDelay = nil
         let player = AVQueuePlayer()
@@ -2014,6 +2029,7 @@ struct ThumbnailView: View {
         lastHoverPoint = nil
         isHoveringVideo = false
         isVideoPlaying = false
+        isScrubPlaying = false
         videoScrubPlayer = nil
         isGIFPlaying = false
     }
@@ -2032,7 +2048,7 @@ struct ThumbnailView: View {
                         .frame(width: geometry.size.width, height: geometry.size.height)
                 }
                 if let scrubPlayer = videoScrubPlayer {
-                    ScrubVideoView(player: scrubPlayer, fraction: videoScrubFraction)
+                    ScrubVideoView(player: scrubPlayer, fraction: videoScrubFraction, playing: isScrubPlaying)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .allowsHitTesting(false)
                 } else if isVideoPlaying {
@@ -2053,8 +2069,17 @@ struct ThumbnailView: View {
                 switch phase {
                 case .active(let location):
                     if asset.kind == .video, geometry.size.width > 0 {
-                        if videoScrubPlayer == nil { beginVideoScrub(url: repository.fileURL(for: asset)) }
-                        videoScrubFraction = min(1, max(0, location.x / geometry.size.width))
+                        if videoScrubPlayer == nil {
+                            beginVideoScrub(url: repository.fileURL(for: asset))
+                            scheduleScrubPlay()
+                        }
+                        let moved = lastHoverPoint.map { hypot($0.x - location.x, $0.y - location.y) > 1.5 } ?? true
+                        lastHoverPoint = location
+                        if moved {
+                            isScrubPlaying = false
+                            videoScrubFraction = min(1, max(0, location.x / geometry.size.width))
+                            scheduleScrubPlay()
+                        }
                     }
                 case .ended:
                     stopHover()
@@ -2072,6 +2097,7 @@ struct ThumbnailView: View {
                         if playbackDelay == nil && !isVideoPlaying { scheduleVideoPlayback() }
                     } else if videoScrubPlayer == nil {
                         beginVideoScrub(url: repository.fileURL(for: asset))
+                        scheduleScrubPlay()
                     }
                 }
             } else { stopHover() }
