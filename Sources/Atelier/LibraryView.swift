@@ -2107,6 +2107,21 @@ private struct AssetAnalysisBadge: View {
     }
 }
 
+/// Decoded thumbnails kept in memory so re-created cells paint their
+/// FIRST frame: LazyVGrid re-realizes cells on far moves, and a fresh
+/// ThumbnailView starting empty waited on a queued disk load — a visible
+/// band of blank cards for the load's duration.
+private enum ThumbnailMemoryCache {
+    static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 256 << 20
+        return cache
+    }()
+    static func key(_ asset: Asset, revision: Int) -> NSString {
+        "\(asset.id)-\(revision)" as NSString
+    }
+}
+
 struct ThumbnailView: View {
     let asset: Asset
     let repository: LibraryRepository
@@ -2127,6 +2142,16 @@ struct ThumbnailView: View {
     @State private var isScrubPlaying = false
     @State private var isGIFPlaying = false
     @Environment(\.palette) private var palette
+
+    init(asset: Asset, repository: LibraryRepository, revision: Int) {
+        self.asset = asset
+        self.repository = repository
+        self.revision = revision
+        // Synchronous memory hit: a re-created cell renders its thumbnail
+        // on the first frame instead of flashing empty.
+        _image = State(initialValue: ThumbnailMemoryCache.cache.object(
+            forKey: ThumbnailMemoryCache.key(asset, revision: revision)))
+    }
 
     private var canPlayVideoOnHover: Bool {
         asset.kind == .video && ["MP4", "MOV", "M4V", "WEBM"].contains(asset.fileExtension)
@@ -2247,7 +2272,23 @@ struct ThumbnailView: View {
         }
         .onDisappear { stopHover() }
         .task(id: "\(asset.id)-\(revision)") {
-            image = NSImage(contentsOf: repository.thumbnailURL(for: asset))
+            let key = ThumbnailMemoryCache.key(asset, revision: revision)
+            if let cached = ThumbnailMemoryCache.cache.object(forKey: key) {
+                image = cached
+                return
+            }
+            // Decode off the main thread — queued main-thread decodes were
+            // the half-second blank band after a reorder.
+            let url = repository.thumbnailURL(for: asset)
+            let loaded = await Task.detached(priority: .userInitiated) {
+                NSImage(contentsOf: url)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let loaded {
+                ThumbnailMemoryCache.cache.setObject(loaded, forKey: key,
+                    cost: loaded.tiffRepresentation?.count ?? 0)
+            }
+            image = loaded
         }
     }
 }
