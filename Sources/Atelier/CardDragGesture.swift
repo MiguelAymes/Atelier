@@ -166,7 +166,17 @@ private struct CardDragSource: ViewModifier {
             }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(reduceMotion ? 0.2 : 0.45))
-                commit(carry, to: target)
+                // ReorderList's one-frame trick: the shifted cards are
+                // ALREADY at their final visual positions, so the layout
+                // swap must land with animations disabled — otherwise the
+                // returning shift offsets replay the move as a second
+                // travel animation.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    drag.target = nil
+                    commit(carry, to: target)
+                }
                 finish()
             }
         } else {
