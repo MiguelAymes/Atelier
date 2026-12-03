@@ -35,7 +35,6 @@ final class LibraryModel {
     /// Cards carried by an in-flight internal drag. The grid hides them, so
     /// only the drag ghost and the opening gap are visible.
     var draggingIDs: Set<UUID> = []
-    private var dragRestoreTask: Task<Void, Never>?
     var tagMatchAll = true
     /// Minimum star rating for the culling filter (0 = no filter).
     var reviewFilter: String?
@@ -637,25 +636,6 @@ final class LibraryModel {
         let selected = Set(ids)
         let stacks = Set(assets.filter { selected.contains($0.id) }.compactMap(\.stackID))
         return Set(assets.filter { selected.contains($0.id) || $0.stackID.map { stacks.contains($0) } == true }.map(\.id))
-    }
-
-    /// Hides the carried cards for the drag. The system empties the drag
-    /// pasteboard when the session ends — dropped OR cancelled — so watching
-    /// it restores cards whose drag never landed anywhere.
-    func dragStarted(_ ids: [UUID]) {
-        draggingIDs = expandedDragIDs(ids)
-        dragRestoreTask?.cancel()
-        dragRestoreTask = Task { [weak self] in
-            while !Task.isCancelled, AssetDragging.isInternalDrag {
-                try? await Task.sleep(for: .milliseconds(120))
-            }
-            if !Task.isCancelled { self?.draggingIDs = [] }
-        }
-    }
-
-    func dragEnded() {
-        dragRestoreTask?.cancel(); dragRestoreTask = nil
-        draggingIDs = []
     }
 
     func reorderAssets(_ ids: [UUID], before target: UUID, persist: Bool = true) {

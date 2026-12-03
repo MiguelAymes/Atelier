@@ -28,7 +28,6 @@ private struct CardReorderDelegate: DropDelegate {
         let ids = AssetDragging.takePendingIDs()
         guard !ids.isEmpty else { return false }
         onDrop(ids)
-        model.dragEnded()
         return true
     }
 }

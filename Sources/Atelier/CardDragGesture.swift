@@ -58,9 +58,9 @@ final class CardDragModel: ObservableObject {
     }
 }
 
-/// Attaches the lift gesture to one grid card (Custom sort only). A brief
-/// hold arms the drag; a plain click still falls through to the tap
-/// gestures because the sequenced long-press fails on quick release.
+/// Attaches the lift gesture to one grid card (Custom sort only). The
+/// 10 pt travel threshold arms the drag, so plain and double clicks fall
+/// through to the tap gestures untouched.
 private struct CardDragSource: ViewModifier {
     let model: LibraryModel
     let drag: CardDragModel
@@ -71,10 +71,8 @@ private struct CardDragSource: ViewModifier {
 
     func body(content: Content) -> some View {
         content.gesture(
-            LongPressGesture(minimumDuration: 0.18)
-                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("gridArea")))
-                .onChanged { value in
-                    guard case .second(true, .some(let gesture)) = value else { return }
+            DragGesture(minimumDistance: 10, coordinateSpace: .named("gridArea"))
+                .onChanged { gesture in
                     if drag.carry == nil { lift(with: gesture) }
                     guard drag.carry != nil else { return }
                     drag.cursor = gesture.location
@@ -235,8 +233,6 @@ struct GridDragSystem: ViewModifier {
         } else {
             content.onDrag {
                 let ids = model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]
-                // The carried cards leave the grid so only the ghost and the gap show.
-                model.dragStarted(ids)
                 return AssetDragging.provider(ids: ids, fileURL: model.repository.fileURL(for: asset))
             }
         }

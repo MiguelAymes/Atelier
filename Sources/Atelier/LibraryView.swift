@@ -945,7 +945,6 @@ struct LibraryView: View {
                         .onTapGesture { model.select(asset); gridFocused = true }
                         .onDrag {
                             let ids = model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]
-                            model.dragStarted(ids)
                             return AssetDragging.provider(ids: ids, fileURL: model.repository.fileURL(for: asset))
                         }
                         .contextMenu { assetMenu(asset) }
