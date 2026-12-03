@@ -198,7 +198,16 @@ private struct CardDragSource: ViewModifier {
                     drag.target = nil
                     commit(carry, to: target)
                 }
-                finish()
+                // Restore the card in a SEPARATE update: the cells' value-
+                // scoped fade (animation on draggingIDs) was supplying the
+                // animation context for the grid's move diffing in the same
+                // update, so far-moved cells played their remove/insert
+                // transitions — the "cards gone for a bit" band. With the
+                // layout already settled, the card simply fades in.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(40))
+                    finish()
+                }
             }
         } else {
             // Cancelled: everything springs home; no data moved. The card's
