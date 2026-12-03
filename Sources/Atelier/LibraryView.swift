@@ -787,6 +787,8 @@ struct LibraryView: View {
         guard y < edge || y > cardDrag.viewportHeight - edge else { return }
         guard cardDragAutoscrollTask == nil else { return }
         cardDragAutoscrollTask = Task { @MainActor in
+            cardDrag.autoscrolling = true
+            defer { cardDrag.autoscrolling = false }
             var target = cardDrag.scrollOffset
             while !Task.isCancelled, cardDrag.carry != nil {
                 let y = cardDrag.cursor.y - cardDrag.gridOrigin.y

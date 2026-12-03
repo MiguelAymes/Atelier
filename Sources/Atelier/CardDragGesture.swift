@@ -40,6 +40,10 @@ final class CardDragModel {
     /// Row the float currently hovers. Read by the rows for their
     /// highlight; written only on change.
     var hoveredSidebar: String?
+    /// True while edge auto-scroll runs: the content is already in motion,
+    /// so gap changes snap instead of springing — overlapping springs on a
+    /// moving layout were the glitch.
+    var autoscrolling = false
     /// Grid viewport origin in global space, for converting the gesture's
     /// global coordinates into gridArea frames.
     var gridOrigin: CGPoint = .zero
@@ -253,7 +257,7 @@ struct CardShift: ViewModifier {
     func body(content: Content) -> some View {
         content
             .offset(drag.shift(for: index))
-            .animation(reduceMotion ? .snappy : CardDragModel.snap, value: drag.target)
+            .animation(drag.autoscrolling ? nil : (reduceMotion ? .snappy : CardDragModel.snap), value: drag.target)
     }
 }
 
