@@ -864,7 +864,11 @@ struct LibraryView: View {
                                 // fade moved neighbours out and back in.
                                 .transition(cardDrag.committing ? .identity : .asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
                                 .opacity(model.draggingIDs.contains(asset.id) ? 0 : 1)
-                                .animation(.easeOut(duration: 0.18), value: model.draggingIDs)
+                                // Nil during a drag commit: a value-scoped animation armed in
+                                // the same update as the reorder animates POSITION changes too —
+                                // the dropped card slid from its old slot and neighbours blinked.
+                                // The float crossfades over the restore, so the snap is invisible.
+                                .animation(cardDrag.committing ? nil : .easeOut(duration: 0.18), value: model.draggingIDs)
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("\(asset.name), \(asset.kind.label)\(model.selectedIDs.contains(asset.id) ? ", selected" : "")")
                                 .accessibilityAddTraits(.isButton)
@@ -968,7 +972,11 @@ struct LibraryView: View {
                         .contextMenu { assetMenu(asset) }
                         .modifier(CardReorderTarget(model: model, assetID: asset.id))
                         .opacity(model.draggingIDs.contains(asset.id) ? 0 : 1)
-                        .animation(.easeOut(duration: 0.18), value: model.draggingIDs)
+                        // Nil during a drag commit: a value-scoped animation armed in
+                        // the same update as the reorder animates POSITION changes too —
+                        // the dropped card slid from its old slot and neighbours blinked.
+                        // The float crossfades over the restore, so the snap is invisible.
+                        .animation(cardDrag.committing ? nil : .easeOut(duration: 0.18), value: model.draggingIDs)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(asset.name), \(asset.kind.label)\(model.selectedIDs.contains(asset.id) ? ", selected" : "")")
                         .accessibilityAddTraits(.isButton)
