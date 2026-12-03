@@ -240,7 +240,6 @@ private struct CardDragSource: ViewModifier {
 
     private func finish() {
         drag.hoveredSidebar = nil
-        drag.settleAt = nil
         drag.order = []
         drag.frames = []
         Task { @MainActor in
@@ -252,6 +251,7 @@ private struct CardDragSource: ViewModifier {
             drag.fading = true
             try? await Task.sleep(for: .milliseconds(180))
             drag.carry = nil
+            drag.settleAt = nil
             drag.fading = false
             drag.suppressShiftAnimation = false
         }
