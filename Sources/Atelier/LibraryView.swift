@@ -198,7 +198,7 @@ struct LibraryView: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var autoscrollTask: Task<Void, Never>? = nil
     @State private var cardFrames: [UUID: CGRect] = [:]
-    @StateObject private var cardDrag = CardDragModel()
+    @State private var cardDrag = CardDragModel()
 
     /// Reading `model.appearance` here makes the whole window re-render the
     /// moment the theme changes, and feeds the palette to every child view.

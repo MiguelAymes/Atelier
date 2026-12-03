@@ -9,8 +9,9 @@ import AtelierCore
 /// spring, and release settles the card into the gap before the order is
 /// committed. The data never moves during the drag — every motion is a
 /// transform, so no layout or model publishes happen until the drop.
+@Observable
 @MainActor
-final class CardDragModel: ObservableObject {
+final class CardDragModel {
     struct Carry: Equatable {
         let id: UUID
         let frame: CGRect        // origin slot, gridArea space
@@ -18,14 +19,14 @@ final class CardDragModel: ObservableObject {
     }
 
     /// What the drag carries; non-nil for the whole drag.
-    @Published var carry: Carry?
+    var carry: Carry?
     /// Cursor in gridArea space. Observed by the float only — the cards
     /// never read it (the marquee/filter-pill isolation lesson).
-    @Published var cursor: CGPoint = .zero
+    var cursor: CGPoint = .zero
     /// Slot the card lands in if released now. Drives the shifts.
-    @Published var target: Int?
+    var target: Int?
     /// Where the float is heading on release; nil while tracking 1:1.
-    @Published var settleAt: CGPoint?
+    var settleAt: CGPoint?
 
     var fromIndex: Int = 0
     /// browserAssets ids and their gridArea frames, snapshotted at lift.
