@@ -236,9 +236,6 @@ struct LibraryView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: palette)
         .quickLookPreview($model.previewURL)
         .overlay { floatingOverlays }
-        // Window-level so the dragged card can leave the grid and cross
-        // the sidebar while filing.
-        .overlay { CardDragFloat(model: model, drag: cardDrag) }
         .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: model.previewImageAsset?.id)
         .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: model.previewAnimatedAsset?.id)
         .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: model.previewVideoAsset?.id)
@@ -897,7 +894,7 @@ struct LibraryView: View {
                 .onKeyPress(KeyEquivalent("5")) { model.rateSelected(5); return .handled }
                 .onKeyPress(KeyEquivalent("0")) { model.rateSelected(0); return .handled }
                 .coordinateSpace(name: "gridArea")
-            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { cardDrag.gridOrigin = $0 }
+            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { cardDrag.gridGlobalOrigin = $0 }
                 .overlay(alignment: .trailing) { indexScrubber() }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
                 // The marquee rect is pinned to content coordinates, so while
@@ -905,6 +902,10 @@ struct LibraryView: View {
                 // viewport — clip it to the grid area instead of letting it
                 // render over the toolbar.
                 .clipped()
+                // After the clip: the float positions in gridArea space
+                // (the known-good math) but renders beyond the grid, over
+                // the sidebar, while a filing drag crosses it.
+                .overlay { CardDragFloat(model: model, drag: cardDrag) }
                 .scrollPosition($scrollPosition)
                 .onScrollGeometryChange(for: CGFloat.self) { geo in
                     geo.contentOffset.y

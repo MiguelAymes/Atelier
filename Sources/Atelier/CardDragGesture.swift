@@ -47,9 +47,12 @@ final class CardDragModel {
     /// Latched just before the float goes away, so the real card fades in
     /// underneath a fading float instead of a hard cut.
     var fading = false
-    /// Grid viewport origin in global space, for converting the gesture's
-    /// global coordinates into gridArea frames.
-    var gridOrigin: CGPoint = .zero
+    /// Grid viewport origin in global space. Read-only for two jobs:
+    /// hit-testing sidebar rows (global frames) with a grid-space cursor,
+    /// and converting a sidebar row's frame back into grid coordinates
+    /// for the settle. The float and every drop calculation stay in
+    /// gridArea space — the known-good math.
+    var gridGlobalOrigin: CGPoint = .zero
     /// Re-reads the live card frames — a safety refresh at drop, so the
     /// settle target comes from current geometry rather than the lift-time
     /// snapshot.
@@ -61,16 +64,15 @@ final class CardDragModel {
     /// filing rows. Haptic ticks on either target change.
     func updateTarget() {
         guard carry != nil else { return }
-        let location = cursor
-        let gridPoint = CGPoint(x: location.x - gridOrigin.x, y: location.y - gridOrigin.y)
         var hit: Int?
-        for (i, frame) in frames.enumerated() where frame.width > 0 && frame.contains(gridPoint) {
+        for (i, frame) in frames.enumerated() where frame.width > 0 && frame.contains(cursor) {
             hit = i
             break
         }
         var hoveredRow: String?
         if hit == nil {
-            for (key, target) in sidebarTargets where target.frame.contains(location) {
+            let globalCursor = CGPoint(x: cursor.x + gridGlobalOrigin.x, y: cursor.y + gridGlobalOrigin.y)
+            for (key, target) in sidebarTargets where target.frame.contains(globalCursor) {
                 hoveredRow = key
                 break
             }
@@ -126,7 +128,7 @@ private struct CardDragSource: ViewModifier {
 
     func body(content: Content) -> some View {
         content.gesture(
-            DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            DragGesture(minimumDistance: 10, coordinateSpace: .named("gridArea"))
                 .onChanged { gesture in
                     if drag.carry == nil { lift(with: gesture) }
                     guard drag.carry != nil else { return }
@@ -150,14 +152,12 @@ private struct CardDragSource: ViewModifier {
         drag.fading = false
         // The real card leaves the grid (existing hide path); the float is
         // what the user sees. Selection follows the carried card so the
-        // inspector lands with it. The carry frame is global so the float
-        // can leave the grid and fly over the whole window.
-        let globalFrame = frame.offsetBy(dx: drag.gridOrigin.x, dy: drag.gridOrigin.y)
+        // inspector lands with it. Everything stays in gridArea space.
         model.draggingIDs = [assetID]
         model.selectedIDs = [assetID]
         withAnimation(.easeOut(duration: 0.15)) {
-            drag.carry = CardDragModel.Carry(id: assetID, frame: globalFrame,
-                                             grabOffset: gesture.location - globalFrame.origin)
+            drag.carry = CardDragModel.Carry(id: assetID, frame: frame,
+                                             grabOffset: gesture.location - frame.origin)
             drag.cursor = gesture.location
         }
     }
@@ -170,8 +170,8 @@ private struct CardDragSource: ViewModifier {
             // Filing: the float lands on the sidebar row, then the action
             // runs and the grid restores itself (no reorder happened).
             withAnimation(reduceMotion ? .snappy : CardDragModel.settle) {
-                drag.settleAt = CGPoint(x: row.frame.midX - carry.frame.width / 2,
-                                        y: row.frame.midY - carry.frame.height / 2)
+                drag.settleAt = CGPoint(x: row.frame.midX - drag.gridGlobalOrigin.x - carry.frame.width / 2,
+                                        y: row.frame.midY - drag.gridGlobalOrigin.y - carry.frame.height / 2)
             }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(reduceMotion ? 0.2 : 0.4))
@@ -182,8 +182,7 @@ private struct CardDragSource: ViewModifier {
             // Settle the float into the gap, then commit the move and swap
             // the real card in — visually nothing jumps.
             withAnimation(reduceMotion ? .snappy : CardDragModel.settle) {
-                drag.settleAt = CGPoint(x: drag.frames[target].minX + drag.gridOrigin.x,
-                                        y: drag.frames[target].minY + drag.gridOrigin.y)
+                drag.settleAt = CGPoint(x: drag.frames[target].minX, y: drag.frames[target].minY)
             }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(reduceMotion ? 0.2 : 0.45))
@@ -210,11 +209,8 @@ private struct CardDragSource: ViewModifier {
                 }
             }
         } else {
-            // Cancelled: everything springs home; no data moved. The card's
-            // slot may have scrolled since lift, so return to where it is
-            // NOW, not where it was.
-            let home = frames[carry.id].map { CGPoint(x: $0.minX + drag.gridOrigin.x, y: $0.minY + drag.gridOrigin.y) }
-                ?? carry.frame.origin
+            // Cancelled: everything springs home; no data moved.
+            let home = frames[carry.id].map { $0.origin } ?? carry.frame.origin
             withAnimation(reduceMotion ? .snappy : CardDragModel.snap) {
                 drag.settleAt = home
             }
@@ -283,30 +279,23 @@ struct CardDragFloat: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        GeometryReader { proxy in
-            // The float lives at window level so it can leave the grid and
-            // cross the sidebar; convert its global position into this
-            // layer's local coordinates.
-            let origin = proxy.frame(in: .global).origin
-            if let carry = drag.carry,
-               let asset = model.assets.first(where: { $0.id == carry.id }) {
-                let topLeft = drag.settleAt ?? (drag.cursor - carry.grabOffset)
-                AssetCard(asset: asset, repository: model.repository, selected: true,
-                          thumbnailRevision: model.thumbnailRevision, query: model.query,
-                          analysisState: model.analysisState(for: asset),
-                          stackCount: model.stackCount(for: asset))
-                    .frame(width: carry.frame.width, height: carry.frame.height)
-                    .scaleEffect(reduceMotion ? 1 : 1.03)
-                    .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
-                    .opacity(drag.fading ? 0 : 1)
-                    .animation(.easeOut(duration: 0.15), value: drag.fading)
-                    .position(x: topLeft.x - origin.x + carry.frame.width / 2,
-                              y: topLeft.y - origin.y + carry.frame.height / 2)
-                    .animation(nil, value: drag.cursor)
-                    .animation(drag.settleAt == nil ? nil : (reduceMotion ? .snappy : CardDragModel.settle), value: drag.settleAt)
-                    .animation(.easeOut(duration: 0.15), value: drag.carry)
-                    .allowsHitTesting(false)
-            }
+        if let carry = drag.carry,
+           let asset = model.assets.first(where: { $0.id == carry.id }) {
+            let topLeft = drag.settleAt ?? (drag.cursor - carry.grabOffset)
+            AssetCard(asset: asset, repository: model.repository, selected: true,
+                      thumbnailRevision: model.thumbnailRevision, query: model.query,
+                      analysisState: model.analysisState(for: asset),
+                      stackCount: model.stackCount(for: asset))
+                .frame(width: carry.frame.width, height: carry.frame.height)
+                .scaleEffect(reduceMotion ? 1 : 1.03)
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+                .opacity(drag.fading ? 0 : 1)
+                .animation(.easeOut(duration: 0.15), value: drag.fading)
+                .position(x: topLeft.x + carry.frame.width / 2, y: topLeft.y + carry.frame.height / 2)
+                .animation(nil, value: drag.cursor)
+                .animation(drag.settleAt == nil ? nil : (reduceMotion ? .snappy : CardDragModel.settle), value: drag.settleAt)
+                .animation(.easeOut(duration: 0.15), value: drag.carry)
+                .allowsHitTesting(false)
         }
     }
 }
