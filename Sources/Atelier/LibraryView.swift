@@ -2112,7 +2112,8 @@ private struct AssetAnalysisBadge: View {
 /// ThumbnailView starting empty waited on a queued disk load — a visible
 /// band of blank cards for the load's duration.
 private enum ThumbnailMemoryCache {
-    static let cache: NSCache<NSString, NSImage> = {
+    /// NSCache is itself thread-safe; every access site is MainActor.
+    @MainActor static let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.totalCostLimit = 256 << 20
         return cache
@@ -2120,6 +2121,12 @@ private enum ThumbnailMemoryCache {
     static func key(_ asset: Asset, revision: Int) -> NSString {
         "\(asset.id)-\(revision)" as NSString
     }
+}
+
+/// Boxes a decoded thumbnail so it can cross out of the detached decode
+/// task (NSImage is not Sendable).
+private struct SendableImage: @unchecked Sendable {
+    let image: NSImage?
 }
 
 struct ThumbnailView: View {
@@ -2281,14 +2288,14 @@ struct ThumbnailView: View {
             // the half-second blank band after a reorder.
             let url = repository.thumbnailURL(for: asset)
             let loaded = await Task.detached(priority: .userInitiated) {
-                NSImage(contentsOf: url)
+                SendableImage(image: NSImage(contentsOf: url))
             }.value
             guard !Task.isCancelled else { return }
-            if let loaded {
+            if let loaded = loaded.image {
                 ThumbnailMemoryCache.cache.setObject(loaded, forKey: key,
                     cost: loaded.tiffRepresentation?.count ?? 0)
+                image = loaded
             }
-            image = loaded
         }
     }
 }
