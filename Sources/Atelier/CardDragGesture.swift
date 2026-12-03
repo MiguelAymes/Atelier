@@ -196,22 +196,17 @@ private struct CardDragSource: ViewModifier {
                 // swap must land with animations disabled — otherwise the
                 // returning shift offsets replay the move as a second
                 // travel animation.
+                // One atomic update: with the shift animation nil-latched,
+                // the cell fade nil-gated (committing), and transitions
+                // identity, nothing in this update can animate — positions
+                // and the restore land in the same silent frame.
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
                     drag.target = nil
                     commit(carry, to: target)
                 }
-                // Restore the card in a SEPARATE update: the cells' value-
-                // scoped fade (animation on draggingIDs) was supplying the
-                // animation context for the grid's move diffing in the same
-                // update, so far-moved cells played their remove/insert
-                // transitions — the "cards gone for a bit" band. With the
-                // layout already settled, the card simply fades in.
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(40))
-                    finish()
-                }
+                finish()
             }
         } else {
             // Cancelled: everything springs home; no data moved.
