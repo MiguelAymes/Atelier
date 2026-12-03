@@ -43,6 +43,47 @@ final class CardDragModel {
     /// Grid viewport origin in global space, for converting the gesture's
     /// global coordinates into gridArea frames.
     var gridOrigin: CGPoint = .zero
+    /// Live scroll state, tracked by the grid; drives edge auto-scroll.
+    var viewportHeight: CGFloat = 0
+    var scrollOffset: CGFloat = 0
+
+    /// Re-reads the live card frames — during auto-scroll the content (and
+    /// every frame in it) slides under a held cursor, so the snapshot from
+    /// lift goes stale.
+    func refreshFrames(from dict: [UUID: CGRect]) {
+        frames = order.map { dict[$0] ?? .zero }
+    }
+
+    /// Hit-testing for the current cursor: grid slot first, then sidebar
+    /// filing rows. Haptic ticks on either target change.
+    func updateTarget() {
+        guard carry != nil else { return }
+        let location = cursor
+        let gridPoint = CGPoint(x: location.x - gridOrigin.x, y: location.y - gridOrigin.y)
+        var hit: Int?
+        for (i, frame) in frames.enumerated() where frame.width > 0 && frame.contains(gridPoint) {
+            hit = i
+            break
+        }
+        var hoveredRow: String?
+        if hit == nil {
+            for (key, target) in sidebarTargets where target.frame.contains(location) {
+                hoveredRow = key
+                break
+            }
+        }
+        let next = hit == fromIndex ? nil : hit
+        if next != target {
+            target = next
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+        if hoveredRow != hoveredSidebar {
+            hoveredSidebar = hoveredRow
+            if hoveredRow != nil {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+        }
+    }
 
     static let snap = Animation.spring(duration: 0.32, bounce: 0.25)
     static let settle = Animation.spring(duration: 0.42, bounce: 0.38)
@@ -78,6 +119,10 @@ private struct CardDragSource: ViewModifier {
     let assetID: UUID
     let index: Int
     @Binding var frames: [UUID: CGRect]
+    /// Notified after each cursor move (edge auto-scroll arming) and at
+    /// drop (auto-scroll teardown).
+    var onDragChanged: (() -> Void)? = nil
+    var onDragEnded: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
@@ -87,7 +132,8 @@ private struct CardDragSource: ViewModifier {
                     if drag.carry == nil { lift(with: gesture) }
                     guard drag.carry != nil else { return }
                     drag.cursor = gesture.location
-                    updateTarget(at: gesture.location)
+                    drag.updateTarget()
+                    onDragChanged?()
                 }
                 .onEnded { _ in drop() }
         )
@@ -116,35 +162,10 @@ private struct CardDragSource: ViewModifier {
         }
     }
 
-    private func updateTarget(at location: CGPoint) {
-        let gridPoint = CGPoint(x: location.x - drag.gridOrigin.x, y: location.y - drag.gridOrigin.y)
-        var hit: Int?
-        for (i, frame) in drag.frames.enumerated() where frame.width > 0 && frame.contains(gridPoint) {
-            hit = i
-            break
-        }
-        var hoveredRow: String?
-        if hit == nil {
-            for (key, target) in drag.sidebarTargets where target.frame.contains(location) {
-                hoveredRow = key
-                break
-            }
-        }
-        let next = hit == drag.fromIndex ? nil : hit
-        if next != drag.target {
-            drag.target = next
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        }
-        if hoveredRow != drag.hoveredSidebar {
-            drag.hoveredSidebar = hoveredRow
-            if hoveredRow != nil {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            }
-        }
-    }
-
     private func drop() {
         guard let carry = drag.carry else { return }
+        drag.refreshFrames(from: frames)
+        onDragEnded?()
         if let key = drag.hoveredSidebar, let row = drag.sidebarTargets[key] {
             // Filing: the float lands on the sidebar row, then the action
             // runs and the grid restores itself (no reorder happened).
@@ -180,9 +201,13 @@ private struct CardDragSource: ViewModifier {
                 finish()
             }
         } else {
-            // Cancelled: everything springs home; no data moved.
+            // Cancelled: everything springs home; no data moved. The card's
+            // slot may have scrolled since lift, so return to where it is
+            // NOW, not where it was.
+            let home = frames[carry.id].map { CGPoint(x: $0.minX + drag.gridOrigin.x, y: $0.minY + drag.gridOrigin.y) }
+                ?? carry.frame.origin
             withAnimation(reduceMotion ? .snappy : CardDragModel.snap) {
-                drag.settleAt = carry.frame.origin
+                drag.settleAt = home
             }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(reduceMotion ? 0.2 : 0.4))
@@ -282,12 +307,15 @@ struct GridDragSystem: ViewModifier {
     let asset: Asset
     let index: Int
     @Binding var frames: [UUID: CGRect]
+    var onDragChanged: (() -> Void)? = nil
+    var onDragEnded: (() -> Void)? = nil
 
     func body(content: Content) -> some View {
         if model.sort == .custom {
             content
                 .modifier(CardShift(drag: drag, index: index))
-                .modifier(CardDragSource(model: model, drag: drag, assetID: asset.id, index: index, frames: $frames))
+                .modifier(CardDragSource(model: model, drag: drag, assetID: asset.id, index: index, frames: $frames,
+                                         onDragChanged: onDragChanged, onDragEnded: onDragEnded))
         } else {
             content.onDrag {
                 let ids = model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]

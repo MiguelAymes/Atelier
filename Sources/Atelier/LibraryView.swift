@@ -197,6 +197,7 @@ struct LibraryView: View {
     @State private var newMoodboardRequest: MoodboardCreationRequest?
     @State private var scrollPosition = ScrollPosition()
     @State private var autoscrollTask: Task<Void, Never>? = nil
+    @State private var cardDragAutoscrollTask: Task<Void, Never>? = nil
     @State private var cardFrames: [UUID: CGRect] = [:]
     @State private var cardDrag = CardDragModel()
 
@@ -775,6 +776,35 @@ struct LibraryView: View {
         }
     }
 
+    /// Edge auto-scroll for a gesture card drag — the marquee's tuned
+    /// recipe (commanded scroll target, 8 ms ticks, penetration ramp),
+    /// plus the drag-specific part: the frame snapshot refreshes every
+    /// tick so hit-testing follows the cards sliding under the cursor.
+    private func updateCardDragAutoscroll() {
+        let edge: CGFloat = 56
+        guard cardDrag.carry != nil, cardDrag.viewportHeight > 0 else { return }
+        let y = cardDrag.cursor.y - cardDrag.gridOrigin.y
+        guard y < edge || y > cardDrag.viewportHeight - edge else { return }
+        guard cardDragAutoscrollTask == nil else { return }
+        cardDragAutoscrollTask = Task { @MainActor in
+            var target = cardDrag.scrollOffset
+            while !Task.isCancelled, cardDrag.carry != nil {
+                let y = cardDrag.cursor.y - cardDrag.gridOrigin.y
+                let direction: CGFloat = y > cardDrag.viewportHeight - edge ? 1 : (y < edge ? -1 : 0)
+                guard direction != 0 else { break }
+                let penetration: CGFloat = direction > 0
+                    ? max(0, min(1, (y - (cardDrag.viewportHeight - edge)) / edge))
+                    : max(0, min(1, (edge - y) / edge))
+                target += direction * (6 + 40 * penetration)
+                scrollPosition.scrollTo(point: CGPoint(x: 0, y: max(0, target)))
+                cardDrag.refreshFrames(from: cardFrames)
+                cardDrag.updateTarget()
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            cardDragAutoscrollTask = nil
+        }
+    }
+
     private var assetBrowser: some View {
         ZStack {
             if model.isLoading { ProgressView("Opening library…") }
@@ -856,7 +886,9 @@ struct LibraryView: View {
                                 }
                                 .onTapGesture { model.select(asset); gridFocused = true }
                                 .modifier(GridDragSystem(model: model, drag: cardDrag, asset: asset,
-                                    index: model.browserAssets.firstIndex(where: { $0.id == asset.id }) ?? 0, frames: $cardFrames))
+                                    index: model.browserAssets.firstIndex(where: { $0.id == asset.id }) ?? 0, frames: $cardFrames,
+                                    onDragChanged: { updateCardDragAutoscroll() },
+                                    onDragEnded: { cardDragAutoscrollTask?.cancel(); cardDragAutoscrollTask = nil }))
                                 .opacity(model.draggingIDs.contains(asset.id) ? 0 : 1)
                                 .animation(.easeOut(duration: 0.18), value: model.draggingIDs)
                                 .accessibilityElement(children: .ignore)
@@ -911,6 +943,12 @@ struct LibraryView: View {
                     geo.containerSize.height
                 } action: { _, new in
                     marquee.viewportHeight = new
+                    cardDrag.viewportHeight = new
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { geo in
+                    geo.contentOffset.y
+                } action: { _, new in
+                    cardDrag.scrollOffset = new
                 }
                 .simultaneousGesture(marqueeGesture)
                 // Clicking empty grid space (cards claim their own taps)
