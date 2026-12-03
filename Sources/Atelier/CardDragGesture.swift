@@ -40,6 +40,13 @@ final class CardDragModel {
     /// Row the float currently hovers. Read by the rows for their
     /// highlight; written only on change.
     var hoveredSidebar: String?
+    /// Latched at drop: the shift-clear must not spring (a value-scoped
+    /// .animation beats a disabled transaction, so suppression has to live
+    /// in the modifier itself).
+    var suppressShiftAnimation = false
+    /// Latched just before the float goes away, so the real card fades in
+    /// underneath a fading float instead of a hard cut.
+    var fading = false
     /// Grid viewport origin in global space, for converting the gesture's
     /// global coordinates into gridArea frames.
     var gridOrigin: CGPoint = .zero
@@ -139,6 +146,8 @@ private struct CardDragSource: ViewModifier {
         drag.fromIndex = from
         drag.target = nil
         drag.settleAt = nil
+        drag.suppressShiftAnimation = false
+        drag.fading = false
         // The real card leaves the grid (existing hide path); the float is
         // what the user sees. Selection follows the carried card so the
         // inspector lands with it. The carry frame is global so the float
@@ -155,6 +164,7 @@ private struct CardDragSource: ViewModifier {
 
     private func drop() {
         guard let carry = drag.carry else { return }
+        drag.suppressShiftAnimation = true
         drag.refreshFrames(from: frames)
         if let key = drag.hoveredSidebar, let row = drag.sidebarTargets[key] {
             // Filing: the float lands on the sidebar row, then the action
@@ -215,20 +225,28 @@ private struct CardDragSource: ViewModifier {
         guard let landed = sequence.firstIndex(of: carry.id) else { return }
         let after = sequence.index(after: landed)
         if after < sequence.endIndex {
-            model.reorderAssets([carry.id], before: sequence[after])
+            model.reorderSingleAsset(carry.id, before: sequence[after])
         } else {
-            model.reorderAssetsToEnd([carry.id])
+            model.reorderSingleAssetToEnd(carry.id)
         }
     }
 
     private func finish() {
         drag.hoveredSidebar = nil
-        drag.carry = nil
         drag.target = nil
         drag.settleAt = nil
         drag.order = []
         drag.frames = []
         model.draggingIDs = []
+        // Crossfade: the real card fades in while the float fades out, so
+        // the handoff never flashes even for a frame.
+        drag.fading = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(180))
+            drag.carry = nil
+            drag.fading = false
+            drag.suppressShiftAnimation = false
+        }
     }
 }
 
@@ -243,7 +261,7 @@ struct CardShift: ViewModifier {
     func body(content: Content) -> some View {
         content
             .offset(drag.shift(for: index))
-            .animation(reduceMotion ? .snappy : CardDragModel.snap, value: drag.target)
+            .animation(drag.suppressShiftAnimation ? nil : (reduceMotion ? .snappy : CardDragModel.snap), value: drag.target)
     }
 }
 
@@ -271,6 +289,8 @@ struct CardDragFloat: View {
                     .frame(width: carry.frame.width, height: carry.frame.height)
                     .scaleEffect(reduceMotion ? 1 : 1.03)
                     .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+                    .opacity(drag.fading ? 0 : 1)
+                    .animation(.easeOut(duration: 0.15), value: drag.fading)
                     .position(x: topLeft.x - origin.x + carry.frame.width / 2,
                               y: topLeft.y - origin.y + carry.frame.height / 2)
                     .animation(nil, value: drag.cursor)

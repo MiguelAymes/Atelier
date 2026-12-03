@@ -651,13 +651,35 @@ final class LibraryModel {
         scheduleOrderSave(reordered)
     }
 
+    /// The grid gesture's commit: exactly the dragged card, no stack
+    /// expansion — the drag's visual promise was one card moving, so the
+    /// commit must not move anything the user did not see move.
+    func reorderSingleAsset(_ id: UUID, before target: UUID) {
+        applyOrderMove([id], before: target)
+    }
+
+    func reorderSingleAssetToEnd(_ id: UUID) {
+        applyOrderMove([id], before: nil)
+    }
+
     /// The grid drag's drop-at-end case: no successor exists to insert
     /// before, so the block moves to the very end of the custom order.
     func reorderAssetsToEnd(_ ids: [UUID]) {
+        applyOrderMove(expandedDragIDs(ids), before: nil)
+    }
+
+    private func applyOrderMove(_ expanded: Set<UUID>, before target: UUID?) {
         guard sort == .custom else { return }
-        let expanded = expandedDragIDs(ids)
         let all = AssetOrder.normalized(customOrder, available: assets.sorted { $0.added > $1.added }.map(\.id))
-        let reordered = all.filter { !expanded.contains($0) } + all.filter { expanded.contains($0) }
+        let reordered: [UUID]
+        if let target, !expanded.contains(target), let index = all.firstIndex(of: target) {
+            var remaining = all.filter { !expanded.contains($0) }
+            let moved = all.filter { expanded.contains($0) }
+            remaining.insert(contentsOf: moved, at: remaining.firstIndex(of: target) ?? index)
+            reordered = remaining
+        } else {
+            reordered = all.filter { !expanded.contains($0) } + all.filter { expanded.contains($0) }
+        }
         guard reordered != all else { return }
         customOrder = reordered
         scheduleOrderSave(reordered)
