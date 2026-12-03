@@ -2115,7 +2115,7 @@ private enum ThumbnailMemoryCache {
     /// NSCache is itself thread-safe; every access site is MainActor.
     @MainActor static let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
-        cache.totalCostLimit = 256 << 20
+        cache.totalCostLimit = 512 << 20
         return cache
     }()
     static func key(_ asset: Asset, revision: Int) -> NSString {
@@ -2290,10 +2290,13 @@ struct ThumbnailView: View {
             let loaded = await Task.detached(priority: .userInitiated) {
                 SendableImage(image: NSImage(contentsOf: url))
             }.value
-            guard !Task.isCancelled else { return }
             if let loaded = loaded.image {
+                // Cache FIRST: a re-realized cell's task is cancelled mid-
+                // flight, and skipping the insert on cancellation left the
+                // next realization empty-handed — the vanish band.
                 ThumbnailMemoryCache.cache.setObject(loaded, forKey: key,
                     cost: loaded.tiffRepresentation?.count ?? 0)
+                guard !Task.isCancelled else { return }
                 image = loaded
             }
         }
