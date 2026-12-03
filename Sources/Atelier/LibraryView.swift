@@ -236,6 +236,9 @@ struct LibraryView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: palette)
         .quickLookPreview($model.previewURL)
         .overlay { floatingOverlays }
+        // Window-level so the dragged card can leave the grid and cross
+        // the sidebar while filing.
+        .overlay { CardDragFloat(model: model, drag: cardDrag) }
         .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: model.previewImageAsset?.id)
         .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: model.previewAnimatedAsset?.id)
         .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: model.previewVideoAsset?.id)
@@ -366,11 +369,13 @@ struct LibraryView: View {
         }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
         ForEach(model.categories, id: \.self) { category in
             if model.count(for: .category(category)) > 0 {
+                let file = { ids in model.assignCategory(category, to: ids) }
                 navigationRow(category, symbol: "square.stack", scope: .category(category),
                     drop: AssetDropDelegate(
-                        onAssets: { ids in model.assignCategory(category, to: ids) },
+                        onAssets: file,
                         onImportURLs: { urls in model.assignCategory(category, to: model.assetIDs(forURLs: urls)) },
-                        acceptsImport: false))
+                        acceptsImport: false),
+                    file: file)
             }
         }
         if model.activeAssets.isEmpty {
@@ -400,15 +405,17 @@ struct LibraryView: View {
     }
 
     private func folderRow(_ folder: AssetFolder) -> some View {
-        navigationRow(folder.name, symbol: "folder", scope: .folder(folder.id),
+        let file = { ids in model.fileAssets(ids, into: folder.id) }
+        return navigationRow(folder.name, symbol: "folder", scope: .folder(folder.id),
             drop: AssetDropDelegate(
-                onAssets: { ids in model.fileAssets(ids, into: folder.id) },
+                onAssets: file,
                 onImportURLs: { urls in
                     let ids = model.assetIDs(forURLs: urls)
                     if ids.isEmpty { Task { await model.importURLs(urls, into: folder.id) } }
                     else { model.fileAssets(ids, into: folder.id) }
                 },
-                acceptsImport: !model.isImporting))
+                acceptsImport: !model.isImporting),
+            file: file)
             .contextMenu {
                 moodboardMenu(model.assets.filter { !$0.isTrashed && $0.kind == .image && $0.folderIDs.contains(folder.id) }.map(\.id), name: folder.name)
                 Divider()
@@ -450,7 +457,8 @@ struct LibraryView: View {
         TagRow(label: tag, model: model, drop: AssetDropDelegate(
             onAssets: { ids in model.tagAssets(ids, with: tag) },
             onImportURLs: { urls in model.tagAssets(model.assetIDs(forURLs: urls), with: tag) },
-            acceptsImport: false))
+            acceptsImport: false),
+            file: { ids in model.tagAssets(ids, with: tag) }, drag: cardDrag)
     }
 
     @ViewBuilder
@@ -885,9 +893,9 @@ struct LibraryView: View {
                 .onKeyPress(KeyEquivalent("5")) { model.rateSelected(5); return .handled }
                 .onKeyPress(KeyEquivalent("0")) { model.rateSelected(0); return .handled }
                 .coordinateSpace(name: "gridArea")
+            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { cardDrag.gridOrigin = $0 }
                 .overlay(alignment: .trailing) { indexScrubber() }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
-            .overlay { CardDragFloat(model: model, drag: cardDrag) }
                 // The marquee rect is pinned to content coordinates, so while
                 // auto-scrolling its top edge legitimately moves above the
                 // viewport — clip it to the grid area instead of letting it
@@ -1199,8 +1207,8 @@ struct LibraryView: View {
         }
     }
 
-    private func navigationRow(_ label: String, symbol: String, scope: LibraryScope, drop: AssetDropDelegate? = nil) -> some View {
-        NavigationRow(label: label, symbol: symbol, scope: scope, model: model, drop: drop)
+    private func navigationRow(_ label: String, symbol: String, scope: LibraryScope, drop: AssetDropDelegate? = nil, file: (([UUID]) -> Void)? = nil) -> some View {
+        NavigationRow(label: label, symbol: symbol, scope: scope, model: model, drop: drop, file: file, drag: cardDrag)
     }
 
     @ViewBuilder
@@ -1686,6 +1694,8 @@ private struct TagRow: View {
     let label: String
     let model: LibraryModel
     var drop: AssetDropDelegate? = nil
+    var file: (([UUID]) -> Void)? = nil
+    var drag: CardDragModel? = nil
     @Environment(\.palette) private var palette
     @State private var isHovered = false
     @State private var isDropTargeted = false
@@ -1707,10 +1717,11 @@ private struct TagRow: View {
         }
         .buttonStyle(.plain).help("Select tag: \(label) · Shift-click to add or remove")
         .modifier(NavigationRowDrop(drop: drop, isTargeted: $isDropTargeted))
+        .modifier(SidebarDropRegistration(drag: drag, key: "tag:\(label)", action: file))
     }
 
     private var background: Color {
-        if isDropTargeted { return palette.accent.opacity(0.35) }
+        if isDropTargeted || drag?.hoveredSidebar == "tag:\(label)" { return palette.accent.opacity(0.35) }
         if selected { return palette.selected.opacity(0.55) }
         if isHovered { return palette.selected.opacity(0.35) }
         return .clear
@@ -1726,12 +1737,15 @@ private struct NavigationRow: View {
     let model: LibraryModel
     /// When set, the row accepts internal asset drags (category/tag filing).
     var drop: AssetDropDelegate? = nil
+    /// The same filing action, reachable from the gesture drag.
+    var file: (([UUID]) -> Void)? = nil
+    var drag: CardDragModel? = nil
     @Environment(\.palette) private var palette
     @State private var isHovered = false
     @State private var isDropTargeted = false
 
     private var background: Color {
-        if isDropTargeted { return palette.accent.opacity(0.35) }
+        if isDropTargeted || drag?.hoveredSidebar == scope.sidebarKey { return palette.accent.opacity(0.35) }
         if model.scope == scope { return palette.selected }
         if isHovered { return palette.selected.opacity(0.35) }
         return .clear
@@ -1752,6 +1766,42 @@ private struct NavigationRow: View {
         }
         .buttonStyle(.plain).help(label)
         .modifier(NavigationRowDrop(drop: drop, isTargeted: $isDropTargeted))
+        .modifier(SidebarDropRegistration(drag: drag, key: scope.sidebarKey, action: file))
+    }
+}
+
+extension LibraryScope {
+    /// Stable identity for gesture-drag filing registration.
+    var sidebarKey: String {
+        switch self {
+        case .all: "scope:all"
+        case .favorites: "scope:favorites"
+        case .recent: "scope:recent"
+        case .untagged: "scope:untagged"
+        case .trash: "scope:trash"
+        case .folder(let id): "folder:\(id.uuidString)"
+        case .tag(let tag): "tag:\(tag)"
+        case .category(let category): "category:\(category)"
+        }
+    }
+}
+
+/// Registers a sidebar row as a gesture-drag filing target: its global
+/// frame updates on layout, and the drag resolves drops against it.
+private struct SidebarDropRegistration: ViewModifier {
+    let drag: CardDragModel?
+    let key: String
+    let action: (([UUID]) -> Void)?
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                guard let drag, let action else { return }
+                drag.sidebarTargets[key] = (frame, action)
+            }
+            .onDisappear {
+                drag?.sidebarTargets[key] = nil
+            }
     }
 }
 
