@@ -47,6 +47,10 @@ final class CardDragModel {
     /// Latched just before the float goes away, so the real card fades in
     /// underneath a fading float instead of a hard cut.
     var fading = false
+    /// True for the commit window: cells report an identity transition so
+    /// the grid's structural diffing cannot animate moved neighbours out
+    /// and back in, no matter what animation context is live.
+    var committing = false
     /// Grid viewport origin in global space. Read-only for two jobs:
     /// hit-testing sidebar rows (global frames) with a grid-space cursor,
     /// and converting a sidebar row's frame back into grid coordinates
@@ -165,6 +169,7 @@ private struct CardDragSource: ViewModifier {
     private func drop() {
         guard let carry = drag.carry else { return }
         drag.suppressShiftAnimation = true
+        drag.committing = true
         drag.refreshFrames(from: frames)
         if let key = drag.hoveredSidebar, let row = drag.sidebarTargets[key] {
             // Filing: the float lands on the sidebar row, then the action
@@ -251,6 +256,7 @@ private struct CardDragSource: ViewModifier {
             drag.carry = nil
             drag.fading = false
             drag.suppressShiftAnimation = false
+            drag.committing = false
         }
     }
 }

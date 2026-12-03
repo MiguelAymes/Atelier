@@ -858,6 +858,11 @@ struct LibraryView: View {
                                 .onTapGesture { model.select(asset); gridFocused = true }
                                 .modifier(GridDragSystem(model: model, drag: cardDrag, asset: asset,
                                     index: model.browserAssets.firstIndex(where: { $0.id == asset.id }) ?? 0, frames: $cardFrames))
+                                // Insertion/removal animation for imports and
+                                // trash — but identity during a drag commit,
+                                // so the reorder's structural diff can never
+                                // fade moved neighbours out and back in.
+                                .transition(cardDrag.committing ? .identity : .asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
                                 .opacity(model.draggingIDs.contains(asset.id) ? 0 : 1)
                                 .animation(.easeOut(duration: 0.18), value: model.draggingIDs)
                                 .accessibilityElement(children: .ignore)
@@ -1976,7 +1981,6 @@ struct AssetCard: View, Equatable {
             }.font(.panelFootnote).foregroundStyle(palette.secondary).lineLimit(1)
         }
         .padding(7)
-        .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity), removal: .opacity))
         .background(selected ? palette.selected.opacity(0.5) : isHovered ? palette.selected.opacity(0.5) : .clear, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerCard, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerCard, style: .continuous).stroke(selected ? palette.accent.opacity(0.75) : palette.line, lineWidth: selected ? 1.5 : 1))
         .animation(reduceMotion || marqueeActive ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
