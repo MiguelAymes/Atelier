@@ -196,13 +196,15 @@ private struct CardDragSource: ViewModifier {
                 // swap must land with animations disabled — otherwise the
                 // returning shift offsets replay the move as a second
                 // travel animation.
-                // One atomic update: with the shift animation nil-latched,
-                // the cell fade nil-gated (committing), and transitions
-                // identity, nothing in this update can animate — positions
-                // and the restore land in the same silent frame.
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
+                // ANIMATED move, not a silent one: a large instant
+                // permutation makes the lazy grid tear down and re-realize
+                // the moved cells — the vanish band (verified in a screen
+                // recording: slots intact, cells unpainted for ~0.25 s).
+                // An animated move keeps every cell alive; and because each
+                // span card's endpoints coincide (new layout == old layout
+                // + cleared shift), the interpolation is invisible. The
+                // hidden dragged card glides to the gap under the float.
+                withAnimation(reduceMotion ? Animation.linear(duration: 0.05) : .spring(duration: 0.3, bounce: 0)) {
                     drag.target = nil
                     commit(carry, to: target)
                 }
@@ -238,20 +240,20 @@ private struct CardDragSource: ViewModifier {
 
     private func finish() {
         drag.hoveredSidebar = nil
-        drag.target = nil
         drag.settleAt = nil
         drag.order = []
         drag.frames = []
-        model.draggingIDs = []
-        // Crossfade: the real card fades in while the float fades out, so
-        // the handoff never flashes even for a frame.
-        drag.fading = true
         Task { @MainActor in
+            // Let the glide land while the float covers the gap; then
+            // crossfade float -> card at the final slot.
+            try? await Task.sleep(for: .milliseconds(300))
+            drag.committing = false
+            model.draggingIDs = []
+            drag.fading = true
             try? await Task.sleep(for: .milliseconds(180))
             drag.carry = nil
             drag.fading = false
             drag.suppressShiftAnimation = false
-            drag.committing = false
         }
     }
 }
