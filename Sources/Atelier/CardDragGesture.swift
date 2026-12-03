@@ -40,20 +40,12 @@ final class CardDragModel {
     /// Row the float currently hovers. Read by the rows for their
     /// highlight; written only on change.
     var hoveredSidebar: String?
-    /// True while edge auto-scroll runs: the content is already in motion,
-    /// so gap changes snap instead of springing — overlapping springs on a
-    /// moving layout were the glitch.
-    var autoscrolling = false
     /// Grid viewport origin in global space, for converting the gesture's
     /// global coordinates into gridArea frames.
     var gridOrigin: CGPoint = .zero
-    /// Live scroll state, tracked by the grid; drives edge auto-scroll.
-    var viewportHeight: CGFloat = 0
-    var scrollOffset: CGFloat = 0
-
-    /// Re-reads the live card frames — during auto-scroll the content (and
-    /// every frame in it) slides under a held cursor, so the snapshot from
-    /// lift goes stale.
+    /// Re-reads the live card frames — a safety refresh at drop, so the
+    /// settle target comes from current geometry rather than the lift-time
+    /// snapshot.
     func refreshFrames(from dict: [UUID: CGRect]) {
         frames = order.map { dict[$0] ?? .zero }
     }
@@ -123,10 +115,6 @@ private struct CardDragSource: ViewModifier {
     let assetID: UUID
     let index: Int
     @Binding var frames: [UUID: CGRect]
-    /// Notified after each cursor move (edge auto-scroll arming) and at
-    /// drop (auto-scroll teardown).
-    var onDragChanged: (() -> Void)? = nil
-    var onDragEnded: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
@@ -137,7 +125,6 @@ private struct CardDragSource: ViewModifier {
                     guard drag.carry != nil else { return }
                     drag.cursor = gesture.location
                     drag.updateTarget()
-                    onDragChanged?()
                 }
                 .onEnded { _ in drop() }
         )
@@ -169,7 +156,6 @@ private struct CardDragSource: ViewModifier {
     private func drop() {
         guard let carry = drag.carry else { return }
         drag.refreshFrames(from: frames)
-        onDragEnded?()
         if let key = drag.hoveredSidebar, let row = drag.sidebarTargets[key] {
             // Filing: the float lands on the sidebar row, then the action
             // runs and the grid restores itself (no reorder happened).
@@ -257,7 +243,7 @@ struct CardShift: ViewModifier {
     func body(content: Content) -> some View {
         content
             .offset(drag.shift(for: index))
-            .animation(drag.autoscrolling ? nil : (reduceMotion ? .snappy : CardDragModel.snap), value: drag.target)
+            .animation(reduceMotion ? .snappy : CardDragModel.snap, value: drag.target)
     }
 }
 
@@ -311,15 +297,12 @@ struct GridDragSystem: ViewModifier {
     let asset: Asset
     let index: Int
     @Binding var frames: [UUID: CGRect]
-    var onDragChanged: (() -> Void)? = nil
-    var onDragEnded: (() -> Void)? = nil
 
     func body(content: Content) -> some View {
         if model.sort == .custom {
             content
                 .modifier(CardShift(drag: drag, index: index))
-                .modifier(CardDragSource(model: model, drag: drag, assetID: asset.id, index: index, frames: $frames,
-                                         onDragChanged: onDragChanged, onDragEnded: onDragEnded))
+                .modifier(CardDragSource(model: model, drag: drag, assetID: asset.id, index: index, frames: $frames))
         } else {
             content.onDrag {
                 let ids = model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]
