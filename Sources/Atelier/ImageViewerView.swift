@@ -1,9 +1,11 @@
 import SwiftUI
+import AtelierCore
 
 /// Full-window image viewer: pinch to zoom, drag to pan, double-click to
 /// reset, drag down to dismiss when at 1x.
 struct ImageViewerView: View {
     let url: URL
+    let thumbnailURL: URL
     let title: String
     let position: Int
     let total: Int
@@ -11,16 +13,17 @@ struct ImageViewerView: View {
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: NSImage?
+    @State private var loadWarning: String?
     @State private var zoomRequest = ZoomRequest(mode: .fit)
     @State private var entranceScale: CGFloat = 0.88
 
     init(url: URL, thumbnailURL: URL, title: String, position: Int, total: Int, onClose: @escaping () -> Void) {
         self.url = url
+        self.thumbnailURL = thumbnailURL
         self.title = title
         self.position = position
         self.total = total
         self.onClose = onClose
-        _image = State(initialValue: NSImage(contentsOf: thumbnailURL))
     }
 
     var body: some View {
@@ -44,17 +47,35 @@ struct ImageViewerView: View {
                 Button("Done") { onClose() }.keyboardShortcut(.cancelAction)
                     .buttonStyle(.plain).foregroundStyle(.white.opacity(0.85))
             }.padding(16)
+            if let loadWarning {
+                Label(loadWarning, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.white).padding(8)
+            }
             ZoomableImage(image: image, zoomRequest: zoomRequest)
                 .frame(minWidth: 720, minHeight: 440)
                 .scaleEffect(entranceScale)
+                .overlay {
+                    if image == nil, loadWarning != nil {
+                        ContentUnavailableView("Image unavailable", systemImage: "photo.badge.exclamationmark",
+                            description: Text("Locate the original file, then reopen the preview."))
+                            .foregroundStyle(.white).background(.black)
+                    }
+                }
         }
-        .task {
-            image = NSImage(contentsOf: url) ?? image
+        .task(id: url) {
+            let thumbnailURL = thumbnailURL, originalURL = url
+            let thumbnail = await Task.detached(priority: .userInitiated) { RasterImage.load(thumbnailURL) }.value
+            guard !Task.isCancelled else { return }
+            if let thumbnail { image = NSImage(cgImage: thumbnail.image, size: .zero) }
             if reduceMotion {
                 entranceScale = 1
             } else {
                 withAnimation(.spring(duration: 0.32, bounce: 0.12)) { entranceScale = 1 }
             }
+            let original = await Task.detached(priority: .userInitiated) { RasterImage.load(originalURL) }.value
+            guard !Task.isCancelled else { return }
+            if let original { image = NSImage(cgImage: original.image, size: .zero) }
+            else { loadWarning = image == nil ? "The original and preview could not be opened." : "Original unavailable — showing a thumbnail preview." }
         }
         .dragToDismiss(onClose)
     }
@@ -104,14 +125,14 @@ struct ZoomableImage: View {
                             }
                             .onEnded { _ in baseScale = scale }
                     )
-                    .onTapGesture(count: 2) {
+                    .modifier(ImmediateClick(doubleClick: {
                         let reset = { scale = 1; baseScale = 1; panResetID = UUID() }
                         if reduceMotion { reset() } else { withAnimation(.spring(duration: 0.3, bounce: 0.15), reset) }
-                    }
+                    }))
             }
             .onChange(of: zoomRequest) { _, request in applyZoom(request, in: geo.size) }
-            .onChange(of: image != nil) { _, loaded in
-                if loaded && zoomRequest.mode == .actual { applyZoom(zoomRequest, in: geo.size) }
+            .onChange(of: image?.size) { _, size in
+                if size != nil && zoomRequest.mode == .actual { applyZoom(zoomRequest, in: geo.size) }
             }
         }
     }

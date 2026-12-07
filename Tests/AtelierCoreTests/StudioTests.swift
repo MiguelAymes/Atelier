@@ -124,3 +124,40 @@ func studioAutomaticLayoutStaysInsideCanvas(count: Int) {
     board.backgroundHex = "#000000"
     #expect(board.usesLightText)
 }
+
+@Test func studioExportReportsFallbackAndPreservesDestinationOnMissingImages() async throws {
+    let fixture = try Fixture(); defer { fixture.clean() }
+    let source = try fixture.image()
+    guard case .imported(let asset) = try await fixture.repository.importFile(source, reference: true) else {
+        Issue.record("Expected reference import"); return
+    }
+    var board = Moodboard(name: "Missing original")
+    board.items = [BoardItem(assetID: asset.id, note: "Image caption", x: 70, y: 80, width: 320, height: 240),
+                   BoardItem(note: "Art direction\nA note on the board", x: 500, y: 100, width: 400, height: 150)]
+    let output = fixture.directory.appendingPathComponent("Board.png")
+    let report = try await Task.detached {
+        try BoardExporter.write(board, assets: [asset], repository: fixture.repository, to: output, pdf: false)
+    }.value
+    #expect(report.thumbnailNames.isEmpty)
+    try FileManager.default.removeItem(at: source)
+    let fallback = try BoardExporter.write(board, assets: [asset], repository: fixture.repository, to: output, pdf: false)
+    #expect(fallback.thumbnailNames == [asset.name])
+    try Data(contentsOf: output).write(to: FileManager.default.temporaryDirectory.appendingPathComponent("Atelier-board-export-review.png"))
+    let before = try Data(contentsOf: output)
+    ThumbnailCache.remove(in: fixture.root, id: asset.id)
+    do {
+        try BoardExporter.write(board, assets: [asset], repository: fixture.repository, to: output, pdf: false)
+        Issue.record("Expected missing-image error")
+    } catch BoardExportError.missingImages(let names) { #expect(names == [asset.name]) }
+    #expect(try Data(contentsOf: output) == before)
+}
+
+@Test func rasterLoaderPreservesDimensionsAndBoundsExportDecode() throws {
+    let fixture = try Fixture(); defer { fixture.clean() }
+    let source = try fixture.image()
+    let full = try #require(RasterImage.load(source))
+    #expect(full.image.width == 1200 && full.image.height == 800)
+    let reduced = try #require(RasterImage.load(source, maxPixelSize: 200))
+    #expect(max(reduced.image.width, reduced.image.height) == 200)
+    #expect(RasterImage.load(fixture.directory.appendingPathComponent("missing.jpg")) == nil)
+}

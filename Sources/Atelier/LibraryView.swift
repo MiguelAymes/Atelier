@@ -50,7 +50,7 @@ struct Palette: Equatable {
         else { inkHex = textHex }
         ink = Color(hex: inkHex)
         secondary = Color(hex: dark ? "#B0B7AB" : "#6E7069")
-        accent = Color(hex: settings?.accentHex ?? "#4C634D")
+        accent = Color(hex: settings?.accentHex ?? (dark ? "#A8BEA4" : "#4C634D"))
         // Selection tint derives from the custom background toward its ink;
         // the built-in themes keep their tuned constants.
         if let customBackground {
@@ -195,6 +195,10 @@ struct LibraryView: View {
     @State private var presentBatchRename = false
     @State private var renamePattern = "{name}"
     @State private var newMoodboardRequest: MoodboardCreationRequest?
+    @AppStorage("Atelier.sidebar.categoriesExpanded") private var categoriesExpanded = true
+    @AppStorage("Atelier.sidebar.foldersExpanded") private var foldersExpanded = true
+    @AppStorage("Atelier.sidebar.tagsExpanded") private var tagsExpanded = true
+    @State private var browserAnchor: UUID?
     @State private var scrollPosition = ScrollPosition()
     @State private var autoscrollTask: Task<Void, Never>? = nil
     @State private var cardFrames: [UUID: CGRect] = [:]
@@ -327,7 +331,7 @@ struct LibraryView: View {
         .background {
             Button("Search") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden()
         }
-        .onChange(of: model.scope) { _, _ in gridFocused = true }
+        .onChange(of: model.scope) { _, _ in gridFocused = true; browserAnchor = nil }
         .onChange(of: model.browserAssets.map(\.id)) { _, ids in
             let displayed = Set(ids)
             cardFrames = cardFrames.filter { displayed.contains($0.key) }
@@ -344,7 +348,11 @@ struct LibraryView: View {
             sidebarFolders
             sidebarSmartFolders
             sidebarTags
-        }.padding(.horizontal, 12)
+        }
+        .padding(.horizontal, 12)
+        .animation(SidebarFold.motion(reduceMotion: reduceMotion), value: categoriesExpanded)
+        .animation(SidebarFold.motion(reduceMotion: reduceMotion), value: foldersExpanded)
+        .animation(SidebarFold.motion(reduceMotion: reduceMotion), value: tagsExpanded)
     }
 
     @ViewBuilder
@@ -359,45 +367,49 @@ struct LibraryView: View {
     @ViewBuilder
     private var sidebarCategories: some View {
         HStack {
-            EyebrowLabel("CATEGORIES")
+            SidebarSectionHeader(title: "CATEGORIES", expanded: $categoriesExpanded)
             Spacer()
             Button { model.presentAutomationSettings = true } label: { Image(systemName: "gearshape").font(.system(size: 12)) }
                 .buttonStyle(PressScale()).accessibilityLabel("Settings: categories, AI, and appearance").disabled(model.isOrganizing)
         }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
-        ForEach(model.categories, id: \.self) { category in
-            if model.count(for: .category(category)) > 0 {
-                let file = { ids in model.assignCategory(category, to: ids) }
-                navigationRow(category, symbol: "square.stack", scope: .category(category),
-                    drop: AssetDropDelegate(
-                        onAssets: file,
-                        onImportURLs: { urls in model.assignCategory(category, to: model.assetIDs(forURLs: urls)) },
-                        acceptsImport: false),
-                    file: file)
+        FoldingSection(expanded: categoriesExpanded, motion: SidebarFold.motion(reduceMotion: reduceMotion)) {
+            ForEach(model.categories, id: \.self) { category in
+                if model.count(for: .category(category)) > 0 {
+                    let file = { ids in model.assignCategory(category, to: ids) }
+                    navigationRow(category, symbol: "square.stack", scope: .category(category),
+                        drop: AssetDropDelegate(
+                            onAssets: file,
+                            onImportURLs: { urls in model.assignCategory(category, to: model.assetIDs(forURLs: urls)) },
+                            acceptsImport: false),
+                        file: file)
+                }
             }
-        }
-        if model.activeAssets.isEmpty {
-            Text("Sorted as you collect").font(.system(size: 11)).foregroundStyle(palette.secondary)
-                .padding(.horizontal, 14).padding(.vertical, 5)
+            if model.activeAssets.isEmpty {
+                Text("Sorted as you collect").font(.system(size: 11)).foregroundStyle(palette.secondary)
+                    .padding(.horizontal, 14).padding(.vertical, 5)
+            }
         }
     }
 
     @ViewBuilder
     private var sidebarFolders: some View {
         HStack {
-            EyebrowLabel("FOLDERS")
+            SidebarSectionHeader(title: "FOLDERS", expanded: $foldersExpanded)
             Spacer()
             Button { folderName = ""; model.presentNewFolder = true } label: {
                 Image(systemName: "plus").font(.system(size: 12, weight: .medium))
             }.buttonStyle(PressScale()).help("New folder · ⇧⌘N").accessibilityLabel("New folder")
         }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
-        if model.folders.isEmpty {
-            Button { model.presentNewFolder = true } label: {
-                Label("Create your first folder", systemImage: "folder.badge.plus")
-                    .font(.system(size: 11)).foregroundStyle(palette.secondary)
-            }.buttonStyle(PressScale()).padding(.horizontal, 14).padding(.vertical, 8)
-        }
-        ForEach(model.folders) { folder in
-            folderRow(folder)
+        FoldingSection(expanded: foldersExpanded, motion: SidebarFold.motion(reduceMotion: reduceMotion)) {
+            if model.folders.isEmpty {
+                Button { model.presentNewFolder = true } label: {
+                    Label("Create your first folder", systemImage: "folder.badge.plus")
+                        .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                }.buttonStyle(PressScale()).padding(.horizontal, 14).padding(.vertical, 8)
+            }
+            ForEach(model.folders) { folder in
+                folderRow(folder)
+            }
         }
     }
 
@@ -429,7 +441,7 @@ struct LibraryView: View {
     private var sidebarTags: some View {
         if !model.tags.isEmpty {
             HStack {
-                EyebrowLabel("TAGS")
+                SidebarSectionHeader(title: "TAGS", expanded: $tagsExpanded)
                 Spacer()
                 if model.selectedTags.count > 1 {
                     Picker("", selection: $model.tagMatchAll) {
@@ -444,8 +456,10 @@ struct LibraryView: View {
                         : "Showing assets that carry ANY selected tag")
                 }
             }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
-            ForEach(model.tags, id: \.self) { tag in
-                tagRow(tag)
+            FoldingSection(expanded: tagsExpanded, motion: SidebarFold.motion(reduceMotion: reduceMotion)) {
+                ForEach(model.tags, id: \.self) { tag in
+                    tagRow(tag)
+                }
             }
         }
     }
@@ -494,7 +508,7 @@ struct LibraryView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 11) {
-                Image(nsImage: Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+                Image(nsImage: Bundle.main.url(forResource: "AtelierIcon", withExtension: "icns")
                     .flatMap(NSImage.init(contentsOf:)) ?? NSImage())
                     .resizable().interpolation(.high).frame(width: 34, height: 34)
                     .accessibilityHidden(true)
@@ -557,25 +571,34 @@ struct LibraryView: View {
                     }
                 }
                 Spacer()
-                Menu {
-                    Button("Organize Selected Assets") { model.organize(ids: Array(model.selectedIDs)) }
-                        .disabled(model.selectedIDs.isEmpty || model.scope == .trash)
-                    Button("Organize Unprocessed Assets (\(model.unorganizedIDs.count))") { model.organize(ids: model.unorganizedIDs) }
-                        .disabled(model.unorganizedIDs.isEmpty)
-                    Button("Reanalyze Visible Assets (\(model.visibleAssets.count))") { model.organize(ids: model.visibleAssets.map(\.id)) }
-                        .disabled(model.visibleAssets.isEmpty || model.scope == .trash)
-                    Divider()
-                    Button("Organization Settings…") { model.presentAutomationSettings = true }.disabled(model.isOrganizing)
-                    if model.isOrganizing {
+                HStack(spacing: 6) {
+                    if model.organizeState != .idle { StatusIndicator(state: model.organizeState) }
+                    Menu {
+                        Button("Organize Selected Assets") { model.organize(ids: Array(model.selectedIDs)) }
+                            .disabled(model.selectedIDs.isEmpty || model.scope == .trash)
+                        Button("Organize Unprocessed Assets (\(model.unorganizedIDs.count))") { model.organize(ids: model.unorganizedIDs) }
+                            .disabled(model.unorganizedIDs.isEmpty)
+                        Button("Reanalyze Visible Assets (\(model.visibleAssets.count))") { model.organize(ids: model.visibleAssets.map(\.id)) }
+                            .disabled(model.visibleAssets.isEmpty || model.scope == .trash)
+                        if model.organizeState == .failure, let retry = model.retryOrganize {
+                            Button("Retry failed organization", action: retry)
+                        }
                         Divider()
-                        Button("Stop Organization") { model.cancelOrganization() }
-                    }
+                        Button("Organization Settings…") { model.presentAutomationSettings = true }.disabled(model.isOrganizing)
+                        if model.isOrganizing {
+                            Divider()
+                            Button("Stop Organization") { model.cancelOrganization() }
+                        }
+                    } label: {
+                        Text(model.isOrganizing ? "Organizing…" : model.organizeState == .success ? "Organized" : model.organizeState == .failure ? "Organization failed" : "Organize")
+                            .font(.system(size: 11, weight: .medium))
+                    }.menuStyle(.borderlessButton).fixedSize()
+                }.padding(.trailing, 12)
+                Button {
+                    if model.importState == .failure, let retry = model.retryImport { retry() }
+                    else { model.chooseImport() }
                 } label: {
-                    Label(model.isOrganizing ? "Organizing…" : "Organize", systemImage: "sparkles")
-                        .font(.system(size: 11, weight: .medium))
-                }.menuStyle(.borderlessButton).fixedSize().padding(.trailing, 12)
-                Button { model.chooseImport() } label: {
-                    Label("Import assets", systemImage: "plus").font(.system(size: 12, weight: .medium))
+                    OperationButtonLabel(title: model.isImporting ? "Importing…" : model.importState == .failure ? "Retry import…" : "Import assets", symbol: "plus", state: model.importState).font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 15).padding(.vertical, 10)
                 }.buttonStyle(PressScale()).foregroundStyle(palette.canvas).background(palette.accent, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                     .disabled(model.isImporting).help("Import files or folders · ⌘I")
@@ -600,34 +623,29 @@ struct LibraryView: View {
 
 
     private var filters: some View {
-        return HStack(spacing: 4) {
+        GeometryReader { geometry in
+            filterControls(compact: geometry.size.width < 700)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+        }.frame(height: 58).padding(.horizontal, 25)
+    }
+
+    private func filterControls(compact: Bool) -> some View {
+        HStack(spacing: 4) {
             filterChipsContainer
-            if model.displayMode == .grid { densityControl }
+            if model.displayMode == .grid && !compact { densityControl }
             displayModeControl
-            Menu {
-                Picker("Sort by", selection: $model.sort) { ForEach(AssetSort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-            } label: { Image(systemName: "arrow.up.arrow.down").font(.system(size: 12)) }
-                .menuStyle(.borderlessButton).fixedSize().help("Sort assets").accessibilityLabel("Sort assets")
-            Menu {
-                Button("Any rating") { model.minRating = 0 }
-                Divider()
-                ForEach(1...5, id: \.self) { stars in
-                    Button("\(String(repeating: "★", count: stars))\(String(repeating: "☆", count: 5 - stars)) and up") {
-                        model.minRating = stars
-                    }
-                }
-            } label: {
-                Image(systemName: model.minRating > 0 ? "star.fill" : "star")
-                    .font(.system(size: 12))
-                    .foregroundStyle(model.minRating > 0 ? palette.accent : palette.secondary)
-            }.menuStyle(.borderlessButton).fixedSize()
-                .help("Filter by minimum rating · rate selected assets with keys 1–5, 0 clears")
-                .accessibilityLabel("Rating filter")
+            CompactSelect(title: "Sort assets", selection: $model.sort, options: AssetSort.allCases, searchable: false) { $0.rawValue }
+                .frame(width: compact ? 112 : 128)
+            CompactSelect(title: "Rating filter", selection: $model.minRating, options: Array(0...5),
+                          searchable: false, symbol: model.minRating > 0 ? "star.fill" : "star") { stars in
+                stars == 0 ? "Any rating" : String(repeating: "★", count: stars) + String(repeating: "☆", count: 5 - stars) + " and up"
+            }
+            .fixedSize()
+            .help("Filter by minimum rating · rate selected assets with keys 1–5, 0 clears")
             Button { model.showInspector.toggle() } label: {
                 Image(systemName: "sidebar.right").font(.system(size: 14))
             }.buttonStyle(PressScale()).padding(.leading, 10).help("Toggle inspector · ⌥⌘I").accessibilityLabel("Toggle inspector")
         }
-        .padding(.horizontal, 25).padding(.vertical, 15)
     }
 
     /// A–Z rail for name-sorted libraries big enough to want one: jump to the
@@ -814,9 +832,10 @@ struct LibraryView: View {
     }
 
     private var gridScroll: some View {
-        ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: model.thumbnailSize), spacing: 18)], spacing: 21) {
-                        ForEach(model.browserAssets) { asset in
+        let assets = model.browserAssets
+        return ScrollView {
+                    AssetGrid(minimumCardWidth: model.thumbnailSize, retainsCards: model.sort == .custom) {
+                        ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
                             AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query,
                                 analysisState: model.analysisState(for: asset),
                                 stackCount: model.stackCount(for: asset),
@@ -851,13 +870,12 @@ struct LibraryView: View {
                                     } label: { Label("Move to Trash", systemImage: "trash") }
                                         .disabled(asset.isTrashed)
                                 }
-                                .onTapGesture(count: 2) {
+                                .modifier(ImmediateClick(select: { model.select(asset); gridFocused = true }, doubleClick: {
                                     model.selectedIDs = [asset.id]
                                     withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.preview(asset) }
-                                }
-                                .onTapGesture { model.select(asset); gridFocused = true }
-                                .modifier(GridDragSystem(model: model, drag: cardDrag, asset: asset,
-                                    index: model.browserAssets.firstIndex(where: { $0.id == asset.id }) ?? 0, frames: $cardFrames))
+                                }))
+                                .modifier(AssetDragSystem(model: model, drag: cardDrag, asset: asset,
+                                    index: index, frames: $cardFrames))
                                 // Insertion/removal animation for imports and
                                 // trash — but identity during a drag commit,
                                 // so the reorder's structural diff can never
@@ -883,15 +901,7 @@ struct LibraryView: View {
                 .onCommand(#selector(NSResponder.selectAll(_:))) { model.selectAllVisibleAssets() }
                 .onKeyPress(.space) { closePreviewOrPreview(); return .handled }
                 .onKeyPress(.return) { closePreviewOrPreview(); return .handled }
-                .onKeyPress(.escape) {
-                    if anyPreviewOpen || model.toast != nil {
-                        closeAllPreviews()
-                        model.toast = nil
-                    } else {
-                        model.selectedIDs = []
-                    }
-                    return .handled
-                }
+                .onKeyPress(.escape) { handleBrowserEscape(); return .handled }
                 .onKeyPress(.rightArrow) { moveSelection(1); return .handled }
                 .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
                 .onKeyPress(.downArrow) { moveSelectionVertical(down: true); return .handled }
@@ -915,7 +925,8 @@ struct LibraryView: View {
                 // (the known-good math) but renders beyond the grid, over
                 // the sidebar, while a filing drag crosses it.
                 .overlay { CardDragFloat(model: model, drag: cardDrag) }
-                .scrollPosition($scrollPosition)
+                .modifier(CardDragScrolling(drag: cardDrag, position: $scrollPosition))
+                .task(id: model.displayMode) { await restoreBrowserPosition() }
                 .onScrollGeometryChange(for: CGFloat.self) { geo in
                     geo.contentOffset.y
                 } action: { _, new in
@@ -937,7 +948,8 @@ struct LibraryView: View {
     }
 
     private var assetListScroll: some View {
-        VStack(spacing: 0) {
+        let assets = model.browserAssets
+        return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text("NAME").frame(maxWidth: .infinity, alignment: .leading)
                 Text("CATEGORY").frame(width: 150, alignment: .leading)
@@ -951,8 +963,8 @@ struct LibraryView: View {
             .padding(.horizontal, 22).frame(height: 32)
             Rectangle().fill(palette.line).frame(height: 1)
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(model.browserAssets) { asset in
+                AssetList(retainsRows: model.sort == .custom) {
+                    ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
                         AssetListRow(asset: asset, repository: model.repository,
                             selected: model.selectedIDs.contains(asset.id),
                             thumbnailRevision: model.thumbnailRevision,
@@ -960,17 +972,16 @@ struct LibraryView: View {
                             zoomNamespace: previewZoom,
                             zoomed: model.previewImageAsset?.id == asset.id || model.previewAnimatedAsset?.id == asset.id || model.previewVideoAsset?.id == asset.id)
                         .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
+                        .modifier(ImmediateClick(select: { model.select(asset); gridFocused = true }, doubleClick: {
                             model.selectedIDs = [asset.id]
                             withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.preview(asset) }
+                        }))
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("gridArea")) } action: { frame in
+                            if cardFrames[asset.id] != frame { cardFrames[asset.id] = frame }
                         }
-                        .onTapGesture { model.select(asset); gridFocused = true }
-                        .onDrag {
-                            let ids = model.selectedIDs.contains(asset.id) ? Array(model.selectedIDs) : [asset.id]
-                            return AssetDragging.provider(ids: ids, fileURL: model.repository.fileURL(for: asset))
-                        }
+                        .modifier(AssetDragSystem(model: model, drag: cardDrag, asset: asset,
+                            index: index, frames: $cardFrames))
                         .contextMenu { assetMenu(asset) }
-                        .modifier(CardReorderTarget(model: model, assetID: asset.id))
                         .opacity(model.draggingIDs.contains(asset.id) ? 0 : 1)
                         // Nil during a drag commit: a value-scoped animation armed in
                         // the same update as the reorder animates POSITION changes too —
@@ -990,11 +1001,23 @@ struct LibraryView: View {
             .onCommand(#selector(NSResponder.selectAll(_:))) { model.selectAllVisibleAssets() }
             .onKeyPress(.space) { closePreviewOrPreview(); return .handled }
             .onKeyPress(.return) { closePreviewOrPreview(); return .handled }
-            .onKeyPress(.escape) { model.selectedIDs = []; return .handled }
+            .onKeyPress(.escape) { handleBrowserEscape(); return .handled }
             .onKeyPress(.rightArrow) { moveSelection(1); return .handled }
             .onKeyPress(.leftArrow) { moveSelection(-1); return .handled }
             .onKeyPress(.downArrow) { moveSelection(1); return .handled }
             .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
+            .onKeyPress(KeyEquivalent("1")) { model.rateSelected(1); return .handled }
+            .onKeyPress(KeyEquivalent("2")) { model.rateSelected(2); return .handled }
+            .onKeyPress(KeyEquivalent("3")) { model.rateSelected(3); return .handled }
+            .onKeyPress(KeyEquivalent("4")) { model.rateSelected(4); return .handled }
+            .onKeyPress(KeyEquivalent("5")) { model.rateSelected(5); return .handled }
+            .onKeyPress(KeyEquivalent("0")) { model.rateSelected(0); return .handled }
+            .coordinateSpace(name: "gridArea")
+            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { cardDrag.gridGlobalOrigin = $0 }
+            .clipped()
+            .overlay { CardDragFloat(model: model, drag: cardDrag, listNamespace: previewZoom) }
+            .modifier(CardDragScrolling(drag: cardDrag, position: $scrollPosition))
+                .task(id: model.displayMode) { await restoreBrowserPosition() }
             .onTapGesture { if !model.selectedIDs.isEmpty { model.selectedIDs = [] } }
         }
         .id(model.scope)
@@ -1102,60 +1125,128 @@ struct LibraryView: View {
     }
 
     private var selectionBar: some View {
-        HStack(spacing: 14) {
-            Button("Select all") { model.selectAllVisibleAssets(); gridFocused = true }
-                .disabled(model.visibleAssets.isEmpty)
-                .help("Select every asset in this view · ⌘A when the grid is focused")
-            Button("Select all images") { model.selectAllVisibleImages(); gridFocused = true }
-                .disabled(!model.visibleAssets.contains { $0.kind == .image })
-                .help("Select every image in the current collection and search results")
-            if !model.selectedIDs.isEmpty {
-                Button("Deselect") { model.deselectAll() }.foregroundStyle(palette.secondary)
+        GeometryReader { geometry in
+            selectionControls(compact: geometry.size.width < 700)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .frame(height: 40).padding(.horizontal, 28)
+        .background(palette.sidebar.opacity(0.55))
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
+    }
+
+    @State private var studioMenuPresented = false
+
+    private enum StudioAction: String, CaseIterable {
+        case compare = "Compare selected images…", cull = "Cull this collection…", boards = "Moodboards…", duplicates = "Review similar images…"
+        case all = "Show all", keep = "Kept", reject = "Rejected", unreviewed = "Unreviewed"
+        case stack = "Stack selected assets"
+    }
+
+    private var studioMenu: some View {
+        Button { studioMenuPresented.toggle() } label: {
+            HStack(spacing: 5) {
+                Text("Studio")
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
             }
-            Menu("Studio") {
-                Button("Compare selected images…") { model.openStudio(.compare) }
-                Button("Cull this collection…") { model.openStudio(.cull) }
-                Button("Moodboards…") { model.openStudio(.boards) }
-                Button("Review similar images…") { model.openStudio(.duplicates) }
-                Divider()
-                Menu("Review decisions") {
-                    Button("Show all") { model.reviewFilter = nil }
-                    Button("Kept") { model.reviewFilter = "keep" }
-                    Button("Rejected") { model.reviewFilter = "reject" }
-                    Button("Unreviewed") { model.reviewFilter = "unreviewed" }
-                }
-                Button("Stack selected assets") { model.stackSelection() }.disabled(model.selectedIDs.count < 2)
+        }
+        .buttonStyle(PressScale()).fixedSize()
+        .popover(isPresented: $studioMenuPresented, arrowEdge: .bottom) {
+            SelectOptions<StudioAction>(title: "Studio", selection: selectedStudioReview,
+                options: StudioAction.allCases, searchable: false,
+                enabled: studioActionEnabled, section: studioActionSection,
+                label: { $0.rawValue }, choose: performStudioAction)
+
+        }
+    }
+
+    private func studioActionEnabled(_ action: StudioAction) -> Bool {
+        action != .stack || model.selectedIDs.count >= 2
+    }
+
+    private func studioActionSection(_ action: StudioAction) -> String? {
+        switch action {
+        case .all: "Review decisions"
+        case .stack: "Stacks"
+        default: nil
+        }
+    }
+
+    private func performStudioAction(_ action: StudioAction) {
+        studioMenuPresented = false
+        switch action {
+        case .compare: model.openStudio(.compare)
+        case .cull: model.openStudio(.cull)
+        case .boards: model.openStudio(.boards)
+        case .duplicates: model.openStudio(.duplicates)
+        case .all: model.reviewFilter = nil
+        case .keep: model.reviewFilter = "keep"
+        case .reject: model.reviewFilter = "reject"
+        case .unreviewed: model.reviewFilter = "unreviewed"
+        case .stack: model.stackSelection()
+        }
+    }
+
+    private var selectedStudioReview: StudioAction {
+        switch model.reviewFilter {
+        case "keep": .keep
+        case "reject": .reject
+        case "unreviewed": .unreviewed
+        default: .all
+        }
+    }
+
+    private func selectionControls(compact: Bool) -> some View {
+        HStack(spacing: compact ? 12 : 14) {
+            if compact {
+                Menu("Select") { selectionCommands }
+                    .menuStyle(.borderlessButton).fixedSize()
+            } else {
+                selectionCommands
             }
-            Spacer(minLength: 8)
+            studioMenu
+            Spacer(minLength: 4)
             Text("\(model.selectedIDs.count.formatted()) selected" + (model.reviewFilter.map { " · \($0)" } ?? ""))
-                .font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary)
+                .font(.panelCount).foregroundStyle(palette.secondary).lineLimit(1).fixedSize()
             if model.scope != .trash, !model.selectedIDs.isEmpty {
                 Button { renamePattern = "{name}"; presentBatchRename = true } label: {
-                    Label("Rename…", systemImage: "pencil")
-                }.help("Batch rename the selected assets with a pattern")
+                    if compact { Image(systemName: "pencil") }
+                    else { Label("Rename…", systemImage: "pencil") }
+                }.help("Batch rename the selected assets").accessibilityLabel("Rename…")
             }
             if model.scope == .trash {
-                Button { model.restoreSelected() } label: { Label("Restore selected", systemImage: "arrow.uturn.backward") }
-                    .disabled(model.selectedIDs.isEmpty)
-                Button(role: .destructive) { purgeRequest = .selection } label: {
-                    Label("Delete Permanently", systemImage: "trash.slash")
-                }.disabled(model.selectedIDs.isEmpty)
-                    .help("Remove the selected assets from disk · cannot be undone")
-                Button(role: .destructive) { purgeRequest = .emptyTrash } label: {
-                    Label("Empty Trash", systemImage: "trash.fill")
-                }.disabled(model.count(for: .trash) == 0)
-                    .help("Permanently remove everything in the Trash · cannot be undone")
+                if compact {
+                    Menu("Trash") { trashCommands }.menuStyle(.borderlessButton).fixedSize()
+                } else { trashCommands }
             } else {
                 Button(role: .destructive) { model.trashSelected() } label: {
-                    Label("Move selected to Trash", systemImage: "trash")
-                }.disabled(model.selectedIDs.isEmpty)
-                    .help("Move every selected asset to recoverable Trash · ⌘Delete")
+                    if compact { Image(systemName: "trash") }
+                    else { Label("Move selected to Trash", systemImage: "trash") }
+                }
+                .disabled(model.selectedIDs.isEmpty)
+                .help("Move selected assets to recoverable Trash · ⌘Delete")
+                .accessibilityLabel("Move selected to Trash")
             }
         }
         .buttonStyle(.borderless).font(.system(size: 11))
-        .padding(.horizontal, 28).padding(.vertical, 10)
-        .background(palette.sidebar.opacity(0.55))
-        .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
+    }
+
+    @ViewBuilder private var selectionCommands: some View {
+        Button("Select all") { model.selectAllVisibleAssets(); gridFocused = true }
+            .disabled(model.visibleAssets.isEmpty).help("Select every asset in this view · ⌘A")
+        Button("Select all images") { model.selectAllVisibleImages(); gridFocused = true }
+            .disabled(!model.visibleAssets.contains { $0.kind == .image })
+        if !model.selectedIDs.isEmpty {
+            Button("Deselect") { model.deselectAll() }.foregroundStyle(palette.secondary)
+        }
+    }
+
+    @ViewBuilder private var trashCommands: some View {
+        Button { model.restoreSelected() } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
+            .disabled(model.selectedIDs.isEmpty)
+        Button(role: .destructive) { purgeRequest = .selection } label: { Label("Delete Permanently", systemImage: "trash.slash") }
+            .disabled(model.selectedIDs.isEmpty)
+        Button(role: .destructive) { purgeRequest = .emptyTrash } label: { Label("Empty Trash", systemImage: "trash.fill") }
+            .disabled(model.count(for: .trash) == 0)
     }
 
     private var emptyState: some View {
@@ -1208,9 +1299,12 @@ struct LibraryView: View {
             else if model.isOrganizing { ProgressView(value: model.organizingProgress).progressViewStyle(.linear).tint(palette.accent) }
             Rectangle().fill(palette.line).frame(height: 1)
             HStack(spacing: 8) {
-                Circle().fill(palette.accent.opacity(0.7)).frame(width: 5, height: 5)
-                Text(model.isImporting ? model.status : model.isOrganizing ? model.organizingStatus : model.selectedIDs.isEmpty ? model.status : "\(model.selectedIDs.count) selected · Space to preview")
+                StatusIndicator(state: model.feedbackState)
+                Text(model.isImporting ? model.status : model.isOrganizing ? model.organizingStatus : !model.operationMessage.isEmpty ? model.operationMessage : model.selectedIDs.isEmpty ? model.status : "\(model.selectedIDs.count) selected · Space to preview")
                     .font(.system(size: 10)).lineLimit(1).foregroundStyle(palette.secondary)
+                if model.feedbackState == .failure, let retry = model.retryOperation {
+                    Button("Retry", action: retry).buttonStyle(PressScale()).font(.panelBody).foregroundStyle(palette.accent)
+                }
                 Spacer(minLength: 12)
                 if model.isOrganizing {
                     Button { model.cancelOrganization() } label: { Image(systemName: "stop.circle").font(.system(size: 13)) }
@@ -1294,6 +1388,13 @@ struct LibraryView: View {
             model.previewVideoAsset = nil
             model.previewAnimatedAsset = nil
         }
+    }
+
+    private func handleBrowserEscape() {
+        if anyPreviewOpen || model.toast != nil {
+            closeAllPreviews()
+            model.toast = nil
+        } else { model.selectedIDs = [] }
     }
 
     /// Space: close an open preview, otherwise open one for the selection.
@@ -1420,6 +1521,8 @@ struct LibraryView: View {
                 } else {
                     ScrollView(.horizontal) { filterChips }
                         .scrollIndicators(.hidden)
+                        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+                        .help("Scroll horizontally for more filters")
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
@@ -1448,13 +1551,26 @@ struct LibraryView: View {
         model.clearColorFilter()
     }
 
+    private func switchDisplayMode(to mode: AssetDisplayMode) {
+        guard model.displayMode != mode else { return }
+        browserAnchor = BrowserPosition.anchor(order: model.browserAssets.map(\.id), selected: model.selectedIDs,
+                                               frames: cardFrames, height: cardDrag.viewportSize.height)
+        model.displayMode = mode
+    }
+
+    private func restoreBrowserPosition() async {
+        guard let anchor = browserAnchor else { return }
+        await Task.yield()
+        guard !Task.isCancelled, model.browserAssets.contains(where: { $0.id == anchor }) else { return }
+        scrollPosition.scrollTo(id: anchor, anchor: .center)
+        browserAnchor = nil
+    }
+
     private var displayModeControl: some View {
         HStack(spacing: 2) {
             ForEach(AssetDisplayMode.allCases, id: \.self) { mode in
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                        model.displayMode = mode
-                    }
+                    switchDisplayMode(to: mode)
                 } label: {
                     Image(systemName: mode == .grid ? "square.grid.2x2" : "list.bullet")
                         .font(.system(size: 11))
@@ -1473,6 +1589,7 @@ struct LibraryView: View {
                 .accessibilityAddTraits(model.displayMode == mode ? .isSelected : [])
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: model.displayMode)
     }
 
     @ViewBuilder private func assetMenu(_ asset: Asset) -> some View {
@@ -1486,7 +1603,7 @@ struct LibraryView: View {
         if !model.folders.isEmpty {
             Menu("Add to Folder") {
                 ForEach(model.folders) { folder in
-                    Button(folder.name) { model.mutate(asset.id) { $0.folderIDs.insert(folder.id) } }
+                    Button(folder.name) { model.fileAssets([asset.id], into: folder.id) }
                 }
             }
         }
@@ -1494,7 +1611,7 @@ struct LibraryView: View {
         if asset.isTrashed {
             Button("Restore") { model.mutate(asset.id) { $0.isTrashed = false } }
         } else {
-            Button("Move to Trash", role: .destructive) { model.mutate(asset.id) { $0.isTrashed = true }; model.selectedIDs.remove(asset.id) }
+            Button("Move to Trash", role: .destructive) { model.trashAssets([asset.id]) }
         }
     }
 
@@ -1806,20 +1923,27 @@ extension LibraryScope {
 
 /// Registers a sidebar row as a gesture-drag filing target: its global
 /// frame updates on layout, and the drag resolves drops against it.
-private struct SidebarDropRegistration: ViewModifier {
+struct SidebarDropRegistration: ViewModifier {
     let drag: CardDragModel?
     let key: String
     let action: (([UUID]) -> Void)?
+    @Environment(\.sidebarSectionExpanded) private var expanded
+    @State private var frame: CGRect = .zero
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                guard let drag, let action else { return }
-                drag.sidebarTargets[key] = (frame, action)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { newFrame in
+                frame = newFrame
+                registerFrame()
             }
-            .onDisappear {
-                drag?.sidebarTargets[key] = nil
-            }
+            .onChange(of: expanded) { _, _ in registerFrame() }
+            .onDisappear { drag?.sidebarTargets[key] = nil }
+    }
+
+    private func registerFrame() {
+        guard let drag else { return }
+        if expanded, let action, !frame.isEmpty { drag.sidebarTargets[key] = (frame, action) }
+        else { drag.sidebarTargets[key] = nil }
     }
 }
 
@@ -2021,7 +2145,7 @@ struct AssetCard: View, Equatable {
     }
 }
 
-private struct AssetListRow: View {
+struct AssetListRow: View {
     let asset: Asset
     let repository: LibraryRepository
     let selected: Bool
@@ -2071,11 +2195,7 @@ private struct AssetAnalysisBadge: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            if state == .processing {
-                ProgressView().controlSize(.mini)
-            } else {
-                Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
-            }
+            StatusIndicator(state: state == .processing || state == .queued ? .working : state == .failed ? .failure : .success)
             Text(label).font(.system(size: 10, weight: .medium))
         }
         .foregroundStyle(state == .failed ? .orange : state == .succeeded ? palette.accent : palette.ink)
@@ -2084,16 +2204,6 @@ private struct AssetAnalysisBadge: View {
         .overlay(Capsule().stroke(palette.line))
         .allowsHitTesting(false)
         .accessibilityLabel(label == "Done" ? "Analysis complete" : label == "Needs attention" ? "Analysis failed" : "Analysis \(label.lowercased())")
-    }
-
-    private var symbol: String {
-        switch state {
-        case .idle: ""
-        case .queued: "clock"
-        case .processing: ""
-        case .succeeded: "checkmark"
-        case .failed: "exclamationmark.triangle"
-        }
     }
 
     private var label: String {
@@ -2127,6 +2237,7 @@ private enum ThumbnailMemoryCache {
 /// task (NSImage is not Sendable).
 private struct SendableImage: @unchecked Sendable {
     let image: NSImage?
+    let memoryCost: Int
 }
 
 struct ThumbnailView: View {
@@ -2288,14 +2399,18 @@ struct ThumbnailView: View {
             // the half-second blank band after a reorder.
             let url = repository.thumbnailURL(for: asset)
             let loaded = await Task.detached(priority: .userInitiated) {
-                SendableImage(image: NSImage(contentsOf: url))
+                let image = NSImage(contentsOf: url)
+                let rep = image?.representations.first
+                let cost = max(1, rep?.pixelsWide ?? 0) * max(1, rep?.pixelsHigh ?? 0) * 4
+                return SendableImage(image: image, memoryCost: cost)
             }.value
+            let memoryCost = loaded.memoryCost
             if let loaded = loaded.image {
                 // Cache FIRST: a re-realized cell's task is cancelled mid-
                 // flight, and skipping the insert on cancellation left the
                 // next realization empty-handed — the vanish band.
                 ThumbnailMemoryCache.cache.setObject(loaded, forKey: key,
-                    cost: loaded.tiffRepresentation?.count ?? 0)
+                    cost: memoryCost)
                 guard !Task.isCancelled else { return }
                 image = loaded
             }

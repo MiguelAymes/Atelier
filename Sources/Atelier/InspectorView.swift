@@ -79,14 +79,15 @@ struct InspectorView: View {
                     .font(.panelBody).foregroundStyle(palette.secondary).lineSpacing(4)
                 if model.scope != .trash {
                     Button { model.organize(ids: Array(model.selectedIDs)) } label: {
-                        Label("Generate labels & descriptions", systemImage: "sparkles")
-                    }.buttonStyle(.bordered)
+                        OperationButtonLabel(title: model.selectionAnalysisState == .working ? "Generating…" : model.selectionAnalysisState == .failure ? "Retry labels & descriptions" : "Generate labels & descriptions",
+                            symbol: "sparkles", state: model.selectionAnalysisState)
+                    }.buttonStyle(.bordered).disabled(model.selectionAnalysisState == .working)
                 }
                 if !model.folders.isEmpty && model.scope != .trash {
                     Menu("Add selection to folder") {
                         ForEach(model.folders) { folder in
                             Button(folder.name) {
-                                for id in model.selectedIDs { model.mutate(id) { $0.folderIDs.insert(folder.id) } }
+                                model.fileAssets(Array(model.selectedIDs), into: folder.id)
                             }
                         }
                     }
@@ -225,33 +226,17 @@ struct AssetInspector: View {
     private var categorySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             EyebrowLabel("CATEGORY")
-            Picker("Category", selection: Binding(get: { asset.category ?? "Uncategorized" }, set: { category in
-                model.mutate(asset.id) { $0.category = category }
-            })) {
-                ForEach(model.categories, id: \.self) { category in Text(category).tag(category) }
-            }.labelsHidden()
+            CompactSelect(title: "Category", selection: Binding(
+                get: { asset.category ?? "Uncategorized" },
+                set: { model.assignCategory($0, to: [asset.id]) }),
+                options: TagEditing.unique(model.categories + [asset.category ?? "Uncategorized"])) { $0 }
         }
     }
 
     private var ratingSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             EyebrowLabel("RATING")
-            HStack(spacing: 2) {
-                ForEach(1...5, id: \.self) { star in
-                    Button {
-                        model.mutate(asset.id) { $0.rating = (asset.rating == star ? 0 : star) }
-                    } label: {
-                        Image(systemName: star <= asset.rating ? "star.fill" : "star")
-                            .font(.system(size: 12))
-                            .foregroundStyle(star <= asset.rating ? palette.accent : palette.secondary)
-                            .symbolEffect(.bounce, value: star <= asset.rating)
-                            .padding(3)
-                    }.buttonStyle(PressScale())
-                        .help("Rate \(star)\(star == 1 ? "star" : "stars") · click the current rating to clear")
-                        .accessibilityLabel("\(star) \(star == 1 ? "star" : "stars")")
-                }
-                Spacer()
-            }
+            RatingControl(rating: asset.rating) { model.setRating($0, for: [asset.id]) }
         }
     }
 
@@ -261,8 +246,8 @@ struct AssetInspector: View {
             TagTokenField(tags: Binding(
                 get: { tags },
                 set: { tags = $0; commitTagTokens() }
-            ), onFilter: { tag in model.toggleTag(tag) })
-            Text("Type a tag and press Return. Click a tag to add it to the filter.").font(.panelFootnote).foregroundStyle(palette.secondary)
+            ), suggestions: model.tags, onFilter: { tag in model.toggleTag(tag) })
+            Text("Use ↑↓ and Return for suggestions. Backspace edits the last tag.").font(.panelFootnote).foregroundStyle(palette.secondary)
         }
     }
 
@@ -274,7 +259,7 @@ struct AssetInspector: View {
                 Menu {
                     if model.folders.isEmpty { Button("Create a folder…") { model.presentNewFolder = true } }
                     ForEach(model.folders) { folder in
-                        Button(folder.name) { model.mutate(asset.id) { $0.folderIDs.insert(folder.id) } }
+                        Button(folder.name) { model.fileAssets([asset.id], into: folder.id) }
                     }
                 } label: { Image(systemName: "plus").font(.system(size: 11)) }
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Add to folder")
@@ -293,13 +278,15 @@ struct AssetInspector: View {
                 EyebrowLabel("DESCRIPTION")
                 Spacer()
                 Button { model.organize(ids: [asset.id]) } label: {
-                    Label(model.processingID == asset.id ? "Analyzing…" : asset.analysis == nil ? "Generate with AI" : "Analyze again", systemImage: "sparkles")
+                    OperationButtonLabel(title: model.analysisState(for: asset) == .queued ? "Queued…" : model.processingID == asset.id ? "Analyzing…" : asset.analysisError != nil ? "Retry analysis" : model.activityState(for: asset) == .success ? "Analyzed" : asset.analysis == nil ? "Generate with AI" : "Analyze again",
+                        symbol: "sparkles", state: model.activityState(for: asset))
                         .font(.panelFootnote)
                 }
                 .buttonStyle(PressScale()).foregroundStyle(palette.accent)
-                .disabled(model.processingID == asset.id || asset.isTrashed)
+                .disabled(model.processingID == asset.id || model.analysisState(for: asset) == .queued || asset.isTrashed)
                 .help("Generate labels and a description with AI")
                 .accessibilityLabel("Generate labels and description with AI")
+                .accessibilityValue(model.activityState(for: asset).accessibilityDescription)
             }
             TextField("A description will appear after analysis", text: $descriptionText, axis: .vertical)
                 .font(.panelBody).lineLimit(4...12).textFieldStyle(.plain)
@@ -322,7 +309,7 @@ struct AssetInspector: View {
                     EyebrowLabel("COLORS")
                     HStack(spacing: 7) {
                         ForEach(hexes.prefix(6), id: \.self) { hex in
-                            ColorSwatch(hex: hex, selected: model.colorFilterHex == hex, accuracy: model.colorAccuracy) {
+                            PaletteSwatch(hex: hex, selected: model.colorFilterHex == hex && !model.colorFilterGrayscale) {
                                 model.colorFilterGrayscale = false
                                 model.colorFilterHex = hex
                             }
@@ -360,17 +347,20 @@ struct AssetInspector: View {
     }
 
     private var actionsSection: some View {
-        VStack(spacing: 9) {
+        let exportState = model.exportAssetID == asset.id ? model.exportState : .idle
+        return VStack(spacing: 9) {
             Button { model.preview(asset) } label: { Label("Quick Look", systemImage: "eye").frame(maxWidth: .infinity) }
                 .buttonStyle(.bordered).controlSize(.large)
             HStack {
-                Button("Export original…") { model.export(asset) }.buttonStyle(.link)
+                Button { model.export(asset) } label: {
+                    OperationButtonLabel(title: exportState == .failure ? "Retry export…" : "Export original…", symbol: "square.and.arrow.up", state: exportState)
+                }.buttonStyle(.link).disabled(model.exportState == .working)
                 Spacer()
                 if asset.isTrashed {
                     Button("Restore") { model.mutate(asset.id) { $0.isTrashed = false }; model.selectedIDs = [] }
                         .buttonStyle(.link)
                 } else {
-                    Button { model.mutate(asset.id) { $0.isTrashed = true }; model.selectedIDs = [] } label: {
+                    Button { model.selectedIDs = [asset.id]; model.trashSelected() } label: {
                         Image(systemName: "trash").font(.system(size: 12))
                             .padding(.horizontal, 6).padding(.vertical, 4)
                     }.buttonStyle(PressScale()).foregroundStyle(palette.secondary).hoverWash()
@@ -389,10 +379,7 @@ struct AssetInspector: View {
     }
 
     private func commitTagTokens() {
-        let cleaned = Array(Set(tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
-        guard var current = model.assets.first(where: { $0.id == asset.id }), current.tags != cleaned else { return }
-        current.tags = cleaned
-        model.update(current)
+        model.setTags(tags, for: asset.id)
     }
 
     private func commit(_ field: Field) {
@@ -444,7 +431,7 @@ private struct FolderRow: View {
             Image(systemName: "folder").font(.system(size: 11)).foregroundStyle(palette.accent)
             Text(folder.name).font(.panelBody).lineLimit(1)
             Spacer()
-            Button { model.mutate(asset.id) { $0.folderIDs.remove(folder.id) } } label: {
+            Button { model.removeFromFolder(folder.id, assetID: asset.id) } label: {
                 Image(systemName: "xmark").font(.system(size: 9))
             }.buttonStyle(PressScale())
                 .foregroundStyle(palette.secondary)
@@ -457,30 +444,5 @@ private struct FolderRow: View {
                     in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
         .animation(.easeOut(duration: 0.12), value: hovering)
         .onHover { hovering = $0 }
-    }
-}
-
-/// One dominant-color swatch: click filters the library by that color; hover
-/// grows it slightly so the affordance reads before the click.
-private struct ColorSwatch: View {
-    let hex: String
-    let selected: Bool
-    let accuracy: Int
-    let action: () -> Void
-    @Environment(\.palette) private var palette
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Circle().fill(Color(hex: hex)).frame(width: 17, height: 17)
-                .overlay(Circle().stroke(selected ? palette.accent : palette.line,
-                    lineWidth: selected ? 2 : 1))
-        }
-        .buttonStyle(PressScale())
-        .scaleEffect(hovering ? 1.12 : 1)
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .onHover { hovering = $0 }
-        .help("Show images with this color (accuracy \(accuracy))")
-        .accessibilityLabel("Filter by color \(hex)")
     }
 }

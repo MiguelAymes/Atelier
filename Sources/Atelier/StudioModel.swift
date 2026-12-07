@@ -77,8 +77,22 @@ extension LibraryModel {
 
     func arrangeMoodboard(_ id: UUID) {
         guard let i = moodboards.firstIndex(where: { $0.id == id }) else { return }
+        let previous = moodboards[i].items
         moodboards[i].arrange(aspectRatios: boardAspectRatios)
+        guard moodboards[i].items != previous else { return }
         saveBoards()
+        registerLibraryUndo("Arranged moodboard") { [weak self] in
+            guard let self, let index = self.moodboards.firstIndex(where: { $0.id == id }) else { return }
+            let positions = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+            for itemIndex in self.moodboards[index].items.indices {
+                guard let old = positions[self.moodboards[index].items[itemIndex].id] else { continue }
+                self.moodboards[index].items[itemIndex].x = old.x
+                self.moodboards[index].items[itemIndex].y = old.y
+                self.moodboards[index].items[itemIndex].width = old.width
+                self.moodboards[index].items[itemIndex].height = old.height
+            }
+            self.saveBoards()
+        }
     }
 
     func saveBoards() {

@@ -1,5 +1,7 @@
 # Atelier
 
+[Open the plain-language user guide](docs/Atelier-User-Guide.html) — four step-by-step workflows, practical examples, expandable feature explanations, search, shortcuts, troubleshooting, and a print layout in one offline HTML file.
+
 A native macOS reference library inspired by Eagle's collect, organize, and browse workflow. Built with SwiftUI and AppKit, with SQLite metadata and a managed local file library. No third-party Swift dependencies. Local recognition needs no account; optional cloud providers require your own connection.
 
 ## Studio workflows
@@ -92,6 +94,17 @@ For a compatible provider, enter its API base URL, including any `/v1` prefix. T
 Enable the provider-specific image-processing toggle before organizing. Changing a custom endpoint requires consent for the new destination. Requests send resized JPEG previews (or a representative video frame), custom instructions, and the category list; API usage may incur charges on the key owner’s account. Nonvisual file-property summaries remain local. No cloud provider is selected automatically as a fallback.
 
 Claude API access uses a Claude Console API key, optional workspace ID, and the Messages API. It does not offer Claude.ai subscription login in this third-party app, following Anthropic’s [authentication policy](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use). OpenAI API billing and ChatGPT plan usage are separate connection methods.
+
+## Interaction controls
+
+- Tag suggestions come from the library. Use ↑/↓ then Return to choose one, Return to add the typed tag, or Backspace in an empty field to edit the last tag. Pasted comma-, semicolon-, and newline-separated tags are accepted.
+- Sort, Category, and Board use compact searchable pickers with keyboard navigation and immediate selection.
+- The Undo pill appears after category, tag, folder, rating, Trash, reorder, and moodboard Arrange changes. It remains available for eight seconds. **Assets → Undo Library Action** (⌥⌘Z) also accesses the bounded session history; text fields keep their normal text undo.
+- Import, analysis, and export controls share working/completed/failed feedback. Failed operations expose Retry; partial import retries process only the unsuccessful files.
+- Color swatches grow slightly on hover and reveal the hex value. Their outer selection ring stays fixed. Stars use the same local hover feedback and keep their filled rating state.
+- Categories, Folders, and Tags fold independently with a 240 ms height reveal and remember their state. Motion respects the system Reduce Motion setting.
+- Switching grid/list keeps a selected asset in view, or preserves the first visible item when nothing is selected.
+- Drag across the inspector's stars to preview a rating and release to commit. Clicking the current rating clears it; number-key shortcuts still work.
 
 ## Shortcuts
 

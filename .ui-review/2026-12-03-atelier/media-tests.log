@@ -1,0 +1,76 @@
+[0/1] Planning build
+Building for debugging...
+[0/7] Write sources
+[3/7] Write swift-version--1AB21518FC5DEDBE.txt
+[5/9] Compiling AtelierCore BoardExporter.swift
+[6/9] Emitting module AtelierCore
+/Users/Aymes/Atelier/Sources/AtelierCore/LocalVisionClient.swift:61:20: warning: no calls to throwing functions occur within 'try' expression
+ 59 |         func performChat() async throws -> String {
+ 60 |             let data = try await send(path: "api/chat", body: body, timeout: 240)
+ 61 |             return try JSONDecoder().decode(Response.self, from: data).message.content
+    |                    `- warning: no calls to throwing functions occur within 'try' expression
+ 62 |         }
+ 63 |         let content = try await performChat()
+[7/15] Emitting module AtelierCoreTests
+[8/15] Compiling AtelierCoreTests StudioTests.swift
+[9/15] Compiling Atelier ImageViewerView.swift
+[10/15] Emitting module Atelier
+/Users/Aymes/Atelier/Sources/Atelier/LibraryModel.swift:112:5: warning: 'nonisolated(unsafe)' has no effect on property 'systemAppearanceObserver', consider using 'nonisolated'
+ 110 |     // Token is only passed to the thread-safe removeObserver(_:), so the
+ 111 |     // unsafe isolation escape is bounded to that call in deinit.
+ 112 |     nonisolated(unsafe) private var systemAppearanceObserver: NSObjectProtocol?
+     |     `- warning: 'nonisolated(unsafe)' has no effect on property 'systemAppearanceObserver', consider using 'nonisolated'
+ 113 | 
+ 114 |     init(repository: LibraryRepository) {
+[10/15] Write Objects.LinkFileList
+[11/15] Linking Atelier
+[12/15] Applying Atelier
+[13/15] Write Objects.LinkFileList
+[14/15] Linking AtelierPackageTests
+Build complete! (4.04s)
+􀟈  Test run started.
+􀄵  Testing Library Version: 124
+􀄵  Target Platform: arm64e-apple-macos14.0
+􀟈  Suite AtelierInteractionTests started.
+􀟈  Test rasterLoaderPreservesDimensionsAndBoundsExportDecode() started.
+􀟈  Test studioExportReportsFallbackAndPreservesDestinationOnMissingImages() started.
+􀟈  Test studioBoardExportsPNGAndPDF() started.
+􀟈  Test retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:) started.
+􀟈  Passing 1 argument list → false to retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:)
+􁁛  Test rasterLoaderPreservesDimensionsAndBoundsExportDecode() passed after 0.062 seconds.
+􁁛  Test studioExportReportsFallbackAndPreservesDestinationOnMissingImages() passed after 0.289 seconds.
+􁁛  Test studioBoardExportsPNGAndPDF() passed after 0.293 seconds.
+􀟈  Passing 1 argument list → true to retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:)
+􁁛  Test retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:) passed after 3.122 seconds.
+􀟈  Test edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:) started.
+􀟈  Passing 1 argument list → false to edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:)
+􀟈  Passing 1 argument list → true to edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:)
+􁁛  Test edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:) passed after 2.886 seconds.
+􀟈  Test dragScrollTranslationPreservesSlotSpacingAndSidebarStopsScrolling() started.
+􁁛  Test dragScrollTranslationPreservesSlotSpacingAndSidebarStopsScrolling() passed after 0.010 seconds.
+􀟈  Test scrollTargetsKeepFarAssetVisibleAcrossGridAndList() started.
+􁁛  Test scrollTargetsKeepFarAssetVisibleAcrossGridAndList() passed after 0.609 seconds.
+􀟈  Test persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:) started.
+􀟈  Passing 1 argument reduceMotion → false to persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:)
+􀟈  Passing 1 argument reduceMotion → true to persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:)
+􁁛  Test persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:) passed after 1.951 seconds.
+􀟈  Test operationFeedbackTracksSelectionAndKeepsRetriesScoped() started.
+􁁛  Test operationFeedbackTracksSelectionAndKeepsRetriesScoped() passed after 0.031 seconds.
+􀟈  Test tagSuggestionsExcludeExistingVariantsAndRankPrefixes() started.
+􁁛  Test tagSuggestionsExcludeExistingVariantsAndRankPrefixes() passed after 0.001 seconds.
+􀟈  Test libraryUndoRestoresOnlyChangedFieldsAndPersists() started.
+􁁛  Test libraryUndoRestoresOnlyChangedFieldsAndPersists() passed after 0.029 seconds.
+􀟈  Test reorderUndoKeepsNewImportsAndBoardUndoKeepsNotes() started.
+􁁛  Test reorderUndoKeepsNewImportsAndBoardUndoKeepsNotes() passed after 0.025 seconds.
+􀟈  Test failedImportRetriesOnlyFailuresAndResolvesFeedback() started.
+􁁛  Test failedImportRetriesOnlyFailuresAndResolvesFeedback() passed after 0.023 seconds.
+􀟈  Test viewSwitchAnchorAndRatingBounds() started.
+􁁛  Test viewSwitchAnchorAndRatingBounds() passed after 0.001 seconds.
+􀟈  Test sidebarCountsMatchFiltersAndInvalidateAfterEdits() started.
+AUDIT smart folder badge=1, actual=1
+AUDIT sidebar 10k assets, 201 tags, sample 1: 48.78401756286621 ms, memberships=20000
+AUDIT sidebar 10k assets, 201 tags, sample 2: 0.24008750915527344 ms, memberships=20000
+AUDIT sidebar 10k assets, 201 tags, sample 3: 0.2410411834716797 ms, memberships=20000
+􁁛  Test sidebarCountsMatchFiltersAndInvalidateAfterEdits() passed after 0.098 seconds.
+􁁛  Suite AtelierInteractionTests passed after 8.791 seconds.
+􁁛  Test run with 15 tests passed after 8.791 seconds.

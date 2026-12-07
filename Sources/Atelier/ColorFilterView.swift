@@ -151,44 +151,31 @@ struct ColorSearchMenu: View {
         .frame(height: 154)
     }
 
-    private func presetSwatch(_ preset: String?) -> some View {
-        Button {
-            switch preset {
-            case nil:
-                model.clearColorFilter()
-                syncPicker(with: "#FF0000")
-                hexText = ""
-            case "gray":
-                model.colorFilterHex = nil
-                model.colorFilterGrayscale = true
-            case let hex?:
-                model.colorFilterGrayscale = false
-                model.colorFilterHex = hex
-                syncPicker(with: hex)
-                hexText = hex
-            }
-        } label: {
-            Group {
-                if preset == nil {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).fill(palette.sidebar)
-                        Rectangle().fill(palette.secondary.opacity(0.8)).frame(width: 14, height: 1.5).rotationEffect(.degrees(-45))
+    @ViewBuilder private func presetSwatch(_ preset: String?) -> some View {
+        if let hex = preset, hex != "gray" {
+            PaletteSwatch(hex: hex, selected: isActive(hex), size: 16) { applyPreset(hex) }
+        } else {
+            Button { applyPreset(preset) } label: {
+                Circle().fill(preset == "gray" ? AnyShapeStyle(LinearGradient(colors: [.white, .gray, .black], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(palette.sidebar))
+                    .overlay {
+                        if preset == nil { Image(systemName: "nosign").font(.system(size: 12)).foregroundStyle(palette.secondary) }
+                        else if isActive(preset) { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white) }
                     }
-                } else if preset == "gray" {
-                    LinearGradient(colors: [Color(hex: "#FFFFFF"), Color(hex: "#777777"), Color(hex: "#111111")],
-                        startPoint: .topLeading, endPoint: .bottomTrailing)
-                        .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
-                } else {
-                    RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).fill(Color(hex: preset!))
-                }
-            }
-            .frame(height: 22)
-            .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(isActive(preset) ? palette.accent : palette.line,
-                lineWidth: isActive(preset) ? 2 : 1))
+                    .padding(3).overlay(Circle().strokeBorder(isActive(preset) ? palette.accent : .clear, lineWidth: 1.5))
+                    .frame(width: 22, height: 22)
+            }.buttonStyle(PressScale())
+                .help(preset == nil ? "Clear color filter" : "Grayscale images")
+                .accessibilityLabel(preset == nil ? "Clear color filter" : "Grayscale images")
+                .accessibilityAddTraits(isActive(preset) ? .isSelected : [])
         }
-        .buttonStyle(PressScale())
-        .help(preset == nil ? "Clear color filter" : preset == "gray" ? "Grayscale images" : preset!)
-        .accessibilityLabel(preset == nil ? "Clear color filter" : preset == "gray" ? "Grayscale images" : "Filter by \(preset!)")
+    }
+
+    private func applyPreset(_ preset: String?) {
+        switch preset {
+        case nil: model.clearColorFilter(); syncPicker(with: "#FF0000"); hexText = ""
+        case "gray": model.colorFilterHex = nil; model.colorFilterGrayscale = true
+        case let hex?: model.colorFilterGrayscale = false; model.colorFilterHex = hex; syncPicker(with: hex); hexText = hex
+        }
     }
 
     private func isActive(_ preset: String?) -> Bool {

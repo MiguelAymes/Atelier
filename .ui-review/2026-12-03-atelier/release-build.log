@@ -1,0 +1,4 @@
+Another instance of SwiftPM is already running using '/Users/Aymes/Atelier/.build', waiting until that process has finished execution...[0/1] Planning build
+Building for production...
+[0/2] Write swift-version--1AB21518FC5DEDBE.txt
+Build complete! (0.24s)

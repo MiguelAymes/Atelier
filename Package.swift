@@ -8,6 +8,7 @@ let package = Package(
     targets: [
         .target(name: "AtelierCore"),
         .executableTarget(name: "Atelier", dependencies: ["AtelierCore"]),
-        .testTarget(name: "AtelierCoreTests", dependencies: ["AtelierCore"])
+        .testTarget(name: "AtelierCoreTests", dependencies: ["AtelierCore"]),
+        .testTarget(name: "AtelierTests", dependencies: ["Atelier"])
     ]
 )

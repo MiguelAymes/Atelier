@@ -4,7 +4,7 @@ import AtelierCore
 
 /// Gesture-driven card reorder for the grid in Custom sort — the
 /// SwiftPieces ReorderList choreography, generalized to a wrapping grid:
-/// hold briefly to lift, the card follows the cursor 1:1 as a floating
+/// drag to lift, the card follows the cursor 1:1 as a floating
 /// copy, the cards between origin and target shift aside one slot on a
 /// spring, and release settles the card into the gap before the order is
 /// committed. The data never moves during the drag — every motion is a
@@ -30,7 +30,7 @@ final class CardDragModel {
 
     var fromIndex: Int = 0
     /// browserAssets ids and their gridArea frames, snapshotted at lift.
-    /// Unrendered (lazy) cards carry zero-rects and never match.
+    /// Cards without reported geometry carry zero-rects and never match.
     var order: [UUID] = []
     var frames: [CGRect] = []
     /// Sidebar rows that accept a gesture-dragged card (categories, tags,
@@ -57,11 +57,41 @@ final class CardDragModel {
     /// for the settle. The float and every drop calculation stay in
     /// gridArea space — the known-good math.
     var gridGlobalOrigin: CGPoint = .zero
-    /// Re-reads the live card frames — a safety refresh at drop, so the
-    /// settle target comes from current geometry rather than the lift-time
-    /// snapshot.
-    func refreshFrames(from dict: [UUID: CGRect]) {
-        frames = order.map { dict[$0] ?? .zero }
+    var scrollOffset: CGFloat = 0
+    var viewportSize: CGSize = .zero
+    var maximumScrollOffset: CGFloat = 0
+
+    /// Only translate the original slots by actual scroll travel. Never
+    /// sample shifted card reports: those contain the reorder transforms.
+    func didScroll(to offset: CGFloat) {
+        let delta = offset - scrollOffset
+        scrollOffset = offset
+        guard carry != nil, !committing, delta != 0 else { return }
+        frames = frames.map { $0.width > 0 ? $0.offsetBy(dx: 0, dy: -delta) : $0 }
+        updateTarget()
+    }
+
+    /// Points per second; remain still in the middle or over the sidebar.
+    var edgeScrollVelocity: CGFloat {
+        guard carry != nil, !committing, viewportSize.height > 0,
+              cursor.x >= 0, cursor.x <= viewportSize.width else { return 0 }
+        let edge = min(56, viewportSize.height / 3)
+        if cursor.y < edge {
+            return -720 * min(1, max(0, (edge - cursor.y) / edge))
+        }
+        if cursor.y > viewportSize.height - edge {
+            return 720 * min(1, max(0, (cursor.y - viewportSize.height + edge) / edge))
+        }
+        return 0
+    }
+
+    /// Keep the lift-time SLOT geometry throughout the settle. Live card
+    /// reports include CardShift's offsets: refreshing from them at mouse-up
+    /// applies those transforms a second time, piles neighbours together,
+    /// and sends the float to an occupied slot for the whole settle delay.
+    func beginDrop() {
+        suppressShiftAnimation = true
+        committing = true
     }
 
     /// Hit-testing for the current cursor: grid slot first, then sidebar
@@ -119,7 +149,7 @@ final class CardDragModel {
     }
 }
 
-/// Attaches the lift gesture to one grid card (Custom sort only). The
+/// Attaches the lift gesture to one card or row (Custom sort only). The
 /// 10 pt travel threshold arms the drag, so plain and double clicks fall
 /// through to the tap gestures untouched.
 private struct CardDragSource: ViewModifier {
@@ -135,7 +165,7 @@ private struct CardDragSource: ViewModifier {
             DragGesture(minimumDistance: 10, coordinateSpace: .named("gridArea"))
                 .onChanged { gesture in
                     if drag.carry == nil { lift(with: gesture) }
-                    guard drag.carry != nil else { return }
+                    guard drag.carry != nil, !drag.committing else { return }
                     drag.cursor = gesture.location
                     drag.updateTarget()
                 }
@@ -168,9 +198,7 @@ private struct CardDragSource: ViewModifier {
 
     private func drop() {
         guard let carry = drag.carry else { return }
-        drag.suppressShiftAnimation = true
-        drag.committing = true
-        drag.refreshFrames(from: frames)
+        drag.beginDrop()
         if let key = drag.hoveredSidebar, let row = drag.sidebarTargets[key] {
             // Filing: the float lands on the sidebar row, then the action
             // runs and the grid restores itself (no reorder happened).
@@ -191,28 +219,23 @@ private struct CardDragSource: ViewModifier {
             }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(reduceMotion ? 0.2 : 0.45))
-                // ReorderList's one-frame trick: the shifted cards are
-                // ALREADY at their final visual positions, so the layout
-                // swap must land with animations disabled — otherwise the
-                // returning shift offsets replay the move as a second
-                // travel animation.
-                // ANIMATED move, not a silent one: a large instant
-                // permutation makes the lazy grid tear down and re-realize
-                // the moved cells — the vanish band (verified in a screen
-                // recording: slots intact, cells unpainted for ~0.25 s).
-                // An animated move keeps every cell alive; and because each
-                // span card's endpoints coincide (new layout == old layout
-                // + cleared shift), the interpolation is invisible. The
-                // hidden dragged card glides to the gap under the float.
-                withAnimation(reduceMotion ? Animation.linear(duration: 0.05) : .spring(duration: 0.3, bounce: 0)) {
+                // The retained grid preserves every card across the move.
+                // Swap the layout and clear the shifts atomically: each
+                // neighbour's new slot is exactly its old, shifted position.
+                // A second layout animation can send wrapping cards outside
+                // the viewport while their shift disappears.
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
                     drag.target = nil
                     commit(carry, to: target)
+                    finish()
                 }
-                finish()
             }
         } else {
             // Cancelled: everything springs home; no data moved.
-            let home = frames[carry.id].map { $0.origin } ?? carry.frame.origin
+            let home = drag.frames.indices.contains(drag.fromIndex)
+                ? drag.frames[drag.fromIndex].origin : carry.frame.origin
             withAnimation(reduceMotion ? .snappy : CardDragModel.snap) {
                 drag.settleAt = home
             }
@@ -243,10 +266,9 @@ private struct CardDragSource: ViewModifier {
         drag.order = []
         drag.frames = []
         Task { @MainActor in
-            // Let the glide land while the float covers the gap; then
-            // crossfade float -> card at the final slot.
-            try? await Task.sleep(for: .milliseconds(300))
-            drag.committing = false
+            // Let the committed layout render under the float, then
+            // crossfade it into the real card at the same slot.
+            await Task.yield()
             model.draggingIDs = []
             drag.fading = true
             try? await Task.sleep(for: .milliseconds(180))
@@ -254,6 +276,10 @@ private struct CardDragSource: ViewModifier {
             drag.settleAt = nil
             drag.fading = false
             drag.suppressShiftAnimation = false
+            // Keep the grid's restore animation disabled until the float
+            // is gone. Task.yield is not a rendered-frame boundary; clearing
+            // this flag with draggingIDs can reanimate the layout swap.
+            drag.committing = false
         }
     }
 }
@@ -279,16 +305,15 @@ struct CardShift: ViewModifier {
 struct CardDragFloat: View {
     let model: LibraryModel
     let drag: CardDragModel
+    var listNamespace: Namespace.ID? = nil
+    @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let carry = drag.carry,
            let asset = model.assets.first(where: { $0.id == carry.id }) {
             let topLeft = drag.settleAt ?? (drag.cursor - carry.grabOffset)
-            AssetCard(asset: asset, repository: model.repository, selected: true,
-                      thumbnailRevision: model.thumbnailRevision, query: model.query,
-                      analysisState: model.analysisState(for: asset),
-                      stackCount: model.stackCount(for: asset))
+            floatingContent(asset)
                 .frame(width: carry.frame.width, height: carry.frame.height)
                 .scaleEffect(reduceMotion ? 1 : 1.03)
                 .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
@@ -301,6 +326,20 @@ struct CardDragFloat: View {
                 .allowsHitTesting(false)
         }
     }
+    @ViewBuilder private func floatingContent(_ asset: Asset) -> some View {
+        if let listNamespace {
+            AssetListRow(asset: asset, repository: model.repository, selected: true,
+                         thumbnailRevision: model.thumbnailRevision,
+                         analysisState: model.analysisState(for: asset),
+                         zoomNamespace: listNamespace, zoomed: false)
+                .background(palette.canvas, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField))
+        } else {
+            AssetCard(asset: asset, repository: model.repository, selected: true,
+                      thumbnailRevision: model.thumbnailRevision, query: model.query,
+                      analysisState: model.analysisState(for: asset),
+                      stackCount: model.stackCount(for: asset))
+        }
+    }
 }
 
 extension CGPoint {
@@ -309,10 +348,10 @@ extension CGPoint {
     }
 }
 
-/// Routes the grid card's drag by sort mode: Custom sort uses the gesture
+/// Routes a grid card or list row's drag by sort mode: Custom sort uses the gesture
 /// reorder (lift, track, shift-aside, settle); every other sort keeps the
 /// native drag for folder/tag filing and Finder exports.
-struct GridDragSystem: ViewModifier {
+struct AssetDragSystem: ViewModifier {
     let model: LibraryModel
     let drag: CardDragModel
     let asset: Asset
@@ -330,5 +369,47 @@ struct GridDragSystem: ViewModifier {
                 return AssetDragging.provider(ids: ids, fileURL: model.repository.fileURL(for: asset))
             }
         }
+    }
+}
+
+/// One viewport controller for both layouts. The task belongs to the scroll
+/// view, so moving the source offscreen does not stop edge scrolling.
+struct CardDragScrolling: ViewModifier {
+    let drag: CardDragModel
+    @Binding var position: ScrollPosition
+
+    private struct Metrics: Equatable {
+        let offset: CGFloat
+        let size: CGSize
+        let maximum: CGFloat
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Metrics.self) { geometry in
+                Metrics(offset: geometry.contentOffset.y,
+                        size: geometry.containerSize,
+                        maximum: max(0, geometry.contentSize.height - geometry.containerSize.height))
+            } action: { _, metrics in
+                drag.viewportSize = metrics.size
+                drag.maximumScrollOffset = metrics.maximum
+                drag.didScroll(to: metrics.offset)
+            }
+            .task(id: drag.carry?.id) {
+                while !Task.isCancelled, drag.carry != nil, !drag.committing {
+                    let next = min(drag.maximumScrollOffset,
+                                   max(0, drag.scrollOffset + drag.edgeScrollVelocity / 60))
+                    if next != drag.scrollOffset {
+                        var transaction = Transaction(animation: nil)
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction) {
+                            position.scrollTo(point: CGPoint(x: 0, y: next))
+                        }
+                    }
+                    do { try await Task.sleep(for: .seconds(1.0 / 60)) }
+                    catch { return }
+                }
+            }
     }
 }

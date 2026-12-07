@@ -66,6 +66,10 @@ struct AtelierApp: App {
                     .disabled(model?.selectedIDs.isEmpty != false || model?.scope == .trash)
             }
             CommandMenu("Assets") {
+                Button(model?.libraryUndoActions.last.map { "Undo \($0.title)" } ?? "Undo Library Action") { model?.undoLastLibraryAction() }
+                    .keyboardShortcut("z", modifiers: [.command, .option])
+                    .disabled(model?.libraryUndoActions.isEmpty != false)
+                Divider()
                 Button("Organize Selected Assets") { if let model { model.organize(ids: Array(model.selectedIDs)) } }
                     .keyboardShortcut("o", modifiers: [.command, .shift]).disabled(model?.selectedIDs.isEmpty != false || model?.scope == .trash)
                 Button("Organize Unprocessed Assets") { if let model { model.organize(ids: model.unorganizedIDs) } }
@@ -96,7 +100,7 @@ struct AtelierApp: App {
     private var isFinishing = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+        if let iconURL = Bundle.main.url(forResource: "AtelierIcon", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApplication.shared.applicationIconImage = icon
         }

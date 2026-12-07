@@ -1,0 +1,120 @@
+[0/1] Planning build
+Building for debugging...
+[0/7] Write sources
+[2/7] Write swift-version--1AB21518FC5DEDBE.txt
+[4/10] Compiling Atelier LibraryModel.swift
+/Users/Aymes/Atelier/Sources/Atelier/LibraryModel.swift:112:5: warning: 'nonisolated(unsafe)' has no effect on property 'systemAppearanceObserver', consider using 'nonisolated'
+ 110 |     // Token is only passed to the thread-safe removeObserver(_:), so the
+ 111 |     // unsafe isolation escape is bounded to that call in deinit.
+ 112 |     nonisolated(unsafe) private var systemAppearanceObserver: NSObjectProtocol?
+     |     `- warning: 'nonisolated(unsafe)' has no effect on property 'systemAppearanceObserver', consider using 'nonisolated'
+ 113 | 
+ 114 |     init(repository: LibraryRepository) {
+[5/10] Compiling Atelier LibraryView.swift
+/Users/Aymes/Atelier/Sources/Atelier/LibraryView.swift:36:16: warning: value 'customBackground' was defined but never used; consider replacing with boolean test
+  34 |         // Panels derive a matching shade from a custom background: slightly
+  35 |         // lighter on dark themes, slightly darker on light ones.
+  36 |         if let customBackground {
+     |                `- warning: value 'customBackground' was defined but never used; consider replacing with boolean test
+  37 |             let nudge = Self.blend(canvasHex, with: dark ? "#FFFFFF" : "#000000", amount: dark ? 0.05 : 0.035)
+  38 |             sidebar = Color(hex: nudge)
+
+/Users/Aymes/Atelier/Sources/Atelier/LibraryView.swift:56:16: warning: value 'customBackground' was defined but never used; consider replacing with boolean test
+  54 |         // Selection tint derives from the custom background toward its ink;
+  55 |         // the built-in themes keep their tuned constants.
+  56 |         if let customBackground {
+     |                `- warning: value 'customBackground' was defined but never used; consider replacing with boolean test
+  57 |             selected = Color(hex: Self.blend(canvasHex, with: inkHex, amount: 0.16))
+  58 |         } else {
+
+/Users/Aymes/Atelier/Sources/Atelier/LibraryView.swift:1471:22: warning: 'onChange(of:perform:)' was deprecated in macOS 14.0: Use `onChange` with a two or zero parameter action closure instead.
+1469 |                 Color.clear
+1470 |                     .onAppear { filterChipsWidth = proxy.size.width }
+1471 |                     .onChange(of: proxy.size.width) { filterChipsWidth = $0 }
+     |                      `- warning: 'onChange(of:perform:)' was deprecated in macOS 14.0: Use `onChange` with a two or zero parameter action closure instead.
+1472 |             }
+1473 |         }
+[6/10] Emitting module Atelier
+/Users/Aymes/Atelier/Sources/Atelier/LibraryModel.swift:112:5: warning: 'nonisolated(unsafe)' has no effect on property 'systemAppearanceObserver', consider using 'nonisolated'
+ 110 |     // Token is only passed to the thread-safe removeObserver(_:), so the
+ 111 |     // unsafe isolation escape is bounded to that call in deinit.
+ 112 |     nonisolated(unsafe) private var systemAppearanceObserver: NSObjectProtocol?
+     |     `- warning: 'nonisolated(unsafe)' has no effect on property 'systemAppearanceObserver', consider using 'nonisolated'
+ 113 | 
+ 114 |     init(repository: LibraryRepository) {
+[7/24] Compiling Atelier StudioView.swift
+[8/24] Compiling Atelier CommandPalette.swift
+[9/24] Compiling Atelier InspectorView.swift
+[10/24] Compiling Atelier StudioModel.swift
+[11/24] Compiling Atelier ThumbnailStorageView.swift
+[12/24] Compiling Atelier LibraryInteractions.swift
+[13/24] Compiling Atelier MoodboardCreationView.swift
+[14/24] Compiling Atelier CardDragGesture.swift
+[15/24] Compiling Atelier ColorFilterView.swift
+[16/24] Compiling Atelier PreviewKeyboardMonitor.swift
+[17/24] Compiling Atelier SourceDetailsView.swift
+[18/24] Compiling Atelier MoodboardWorkspace.swift
+[19/24] Compiling Atelier AtelierApp.swift
+[20/24] Compiling Atelier AutomationSettingsView.swift
+[20/25] Write Objects.LinkFileList
+[21/25] Linking Atelier
+[22/25] Applying Atelier
+[24/31] Compiling AtelierTests UITestSuite.swift
+[25/31] Compiling AtelierTests SidebarCountTests.swift
+[26/31] Compiling AtelierTests InteractionTests.swift
+[27/31] Emitting module AtelierTests
+[28/31] Compiling AtelierTests AssetGridTests.swift
+[29/31] Compiling AtelierTests FeedbackAndFoldTests.swift
+[29/31] Write Objects.LinkFileList
+[30/31] Linking AtelierPackageTests
+Build complete! (23.53s)
+􀟈  Test run started.
+􀄵  Testing Library Version: 124
+􀄵  Target Platform: arm64e-apple-macos14.0
+􀟈  Suite AtelierInteractionTests started.
+􀟈  Test verticalNeighborStaysInTheColumnAndClampsAtEdges() started.
+􀟈  Test marqueeSelectionIntersectsOnlyCoveredCards() started.
+􀟈  Test emptySpaceDetectionMatchesCardCoverage() started.
+􀟈  Test marqueeGestureContract() started.
+􀟈  Test correctionsCustomOrderPreservesHiddenItemsAndMultipleSelection() started.
+􀟈  Test retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:) started.
+􀟈  Passing 1 argument list → false to retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:)
+􁁛  Test emptySpaceDetectionMatchesCardCoverage() passed after 0.001 seconds.
+􁁛  Test marqueeSelectionIntersectsOnlyCoveredCards() passed after 0.001 seconds.
+􁁛  Test marqueeGestureContract() passed after 0.001 seconds.
+􁁛  Test verticalNeighborStaysInTheColumnAndClampsAtEdges() passed after 0.001 seconds.
+􁁛  Test correctionsCustomOrderPreservesHiddenItemsAndMultipleSelection() passed after 0.026 seconds.
+􀟈  Passing 1 argument list → true to retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:)
+􁁛  Test retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:) passed after 3.045 seconds.
+􀟈  Test edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:) started.
+􀟈  Passing 1 argument list → false to edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:)
+􀟈  Passing 1 argument list → true to edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:)
+􁁛  Test edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:) passed after 2.844 seconds.
+􀟈  Test dragScrollTranslationPreservesSlotSpacingAndSidebarStopsScrolling() started.
+􁁛  Test dragScrollTranslationPreservesSlotSpacingAndSidebarStopsScrolling() passed after 0.014 seconds.
+􀟈  Test scrollTargetsKeepFarAssetVisibleAcrossGridAndList() started.
+􁁛  Test scrollTargetsKeepFarAssetVisibleAcrossGridAndList() passed after 0.562 seconds.
+􀟈  Test persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:) started.
+􀟈  Passing 1 argument reduceMotion → false to persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:)
+􀟈  Passing 1 argument reduceMotion → true to persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:)
+􁁛  Test persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:) passed after 1.923 seconds.
+􀟈  Test operationFeedbackTracksSelectionAndKeepsRetriesScoped() started.
+􁁛  Test operationFeedbackTracksSelectionAndKeepsRetriesScoped() passed after 0.049 seconds.
+􀟈  Test tagSuggestionsExcludeExistingVariantsAndRankPrefixes() started.
+􁁛  Test tagSuggestionsExcludeExistingVariantsAndRankPrefixes() passed after 0.001 seconds.
+􀟈  Test libraryUndoRestoresOnlyChangedFieldsAndPersists() started.
+􁁛  Test libraryUndoRestoresOnlyChangedFieldsAndPersists() passed after 0.125 seconds.
+􀟈  Test reorderUndoKeepsNewImportsAndBoardUndoKeepsNotes() started.
+􁁛  Test reorderUndoKeepsNewImportsAndBoardUndoKeepsNotes() passed after 0.012 seconds.
+􀟈  Test failedImportRetriesOnlyFailuresAndResolvesFeedback() started.
+􁁛  Test failedImportRetriesOnlyFailuresAndResolvesFeedback() passed after 0.019 seconds.
+􀟈  Test viewSwitchAnchorAndRatingBounds() started.
+􁁛  Test viewSwitchAnchorAndRatingBounds() passed after 0.001 seconds.
+􀟈  Test sidebarCountsMatchFiltersAndInvalidateAfterEdits() started.
+AUDIT smart folder badge=1, actual=1
+AUDIT sidebar 10k assets, 201 tags, sample 1: 42.14191436767578 ms, memberships=20000
+AUDIT sidebar 10k assets, 201 tags, sample 2: 0.24592876434326172 ms, memberships=20000
+AUDIT sidebar 10k assets, 201 tags, sample 3: 0.24700164794921875 ms, memberships=20000
+􁁛  Test sidebarCountsMatchFiltersAndInvalidateAfterEdits() passed after 0.088 seconds.
+􁁛  Suite AtelierInteractionTests passed after 8.688 seconds.
+􁁛  Test run with 17 tests passed after 8.688 seconds.

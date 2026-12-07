@@ -1,0 +1,98 @@
+[0/1] Planning build
+Building for production...
+[0/8] Write sources
+[0/8] /Users/Aymes/Atelier/.build/arm64-apple-macosx/release/AtelierPackageTests.derived/runner.swift
+[3/8] Write sources
+[4/8] Write swift-version--1AB21518FC5DEDBE.txt
+[6/9] Compiling AtelierCore Asset.swift
+/Users/Aymes/Atelier/Sources/AtelierCore/MediaThumbnail.swift:36:29: warning: 'duration' was deprecated in macOS 13.0: Use load(.duration) instead
+34 |     public static func video(source: URL, destination: URL) -> (Int?, Int?) {
+35 |         let asset = AVURLAsset(url: source)
+36 |         let seconds = asset.duration.seconds
+   |                             `- warning: 'duration' was deprecated in macOS 13.0: Use load(.duration) instead
+37 |         let capture = seconds.isFinite && seconds > 0 ? min(10, seconds / 3) : 0
+38 |         let generator = AVAssetImageGenerator(asset: asset)
+
+/Users/Aymes/Atelier/Sources/AtelierCore/MediaThumbnail.swift:42:43: warning: 'copyCGImage(at:actualTime:)' was deprecated in macOS 15.0: Use generateCGImageAsynchronouslyForTime:completionHandler: instead
+40 |         generator.maximumSize = CGSize(width: 640, height: 640)
+41 |         for time in [capture, 0] {
+42 |             if let image = try? generator.copyCGImage(at: CMTime(seconds: time, preferredTimescale: 600), actualTime: nil),
+   |                                           `- warning: 'copyCGImage(at:actualTime:)' was deprecated in macOS 15.0: Use generateCGImageAsynchronouslyForTime:completionHandler: instead
+43 |                writePNG(image, to: destination) {
+44 |                 let track = asset.tracks(withMediaType: .video).first
+
+/Users/Aymes/Atelier/Sources/AtelierCore/MediaThumbnail.swift:44:35: warning: 'tracks(withMediaType:)' was deprecated in macOS 13.0: Use loadTracks(withMediaType:) instead
+42 |             if let image = try? generator.copyCGImage(at: CMTime(seconds: time, preferredTimescale: 600), actualTime: nil),
+43 |                writePNG(image, to: destination) {
+44 |                 let track = asset.tracks(withMediaType: .video).first
+   |                                   `- warning: 'tracks(withMediaType:)' was deprecated in macOS 13.0: Use loadTracks(withMediaType:) instead
+45 |                 let size = track?.naturalSize.applying(track?.preferredTransform ?? .identity)
+46 |                 return (size.map { Int(abs($0.width)) }, size.map { Int(abs($0.height)) })
+
+/Users/Aymes/Atelier/Sources/AtelierCore/MediaThumbnail.swift:45:35: warning: 'naturalSize' was deprecated in macOS 13.0: Use load(.naturalSize) instead
+43 |                writePNG(image, to: destination) {
+44 |                 let track = asset.tracks(withMediaType: .video).first
+45 |                 let size = track?.naturalSize.applying(track?.preferredTransform ?? .identity)
+   |                                   `- warning: 'naturalSize' was deprecated in macOS 13.0: Use load(.naturalSize) instead
+46 |                 return (size.map { Int(abs($0.width)) }, size.map { Int(abs($0.height)) })
+47 |             }
+
+/Users/Aymes/Atelier/Sources/AtelierCore/MediaThumbnail.swift:45:63: warning: 'preferredTransform' was deprecated in macOS 13.0: Use load(.preferredTransform) instead
+43 |                writePNG(image, to: destination) {
+44 |                 let track = asset.tracks(withMediaType: .video).first
+45 |                 let size = track?.naturalSize.applying(track?.preferredTransform ?? .identity)
+   |                                                               `- warning: 'preferredTransform' was deprecated in macOS 13.0: Use load(.preferredTransform) instead
+46 |                 return (size.map { Int(abs($0.width)) }, size.map { Int(abs($0.height)) })
+47 |             }
+[7/11] Compiling AtelierCoreTests AutomationTests.swift
+[8/11] Compiling Atelier AnimatedImagePreviewView.swift
+/Users/Aymes/Atelier/Sources/Atelier/LibraryModel.swift:110:5: warning: 'nonisolated(unsafe)' has no effect on property 'systemAppearanceObserver', consider using 'nonisolated'
+ 108 |     // Token is only passed to the thread-safe removeObserver(_:), so the
+ 109 |     // unsafe isolation escape is bounded to that call in deinit.
+ 110 |     nonisolated(unsafe) private var systemAppearanceObserver: NSObjectProtocol?
+     |     `- warning: 'nonisolated(unsafe)' has no effect on property 'systemAppearanceObserver', consider using 'nonisolated'
+ 111 | 
+ 112 |     init(repository: LibraryRepository) {
+
+/Users/Aymes/Atelier/Sources/Atelier/LibraryView.swift:36:16: warning: value 'customBackground' was defined but never used; consider replacing with boolean test
+  34 |         // Panels derive a matching shade from a custom background: slightly
+  35 |         // lighter on dark themes, slightly darker on light ones.
+  36 |         if let customBackground {
+     |                `- warning: value 'customBackground' was defined but never used; consider replacing with boolean test
+  37 |             let nudge = Self.blend(canvasHex, with: dark ? "#FFFFFF" : "#000000", amount: dark ? 0.05 : 0.035)
+  38 |             sidebar = Color(hex: nudge)
+
+/Users/Aymes/Atelier/Sources/Atelier/LibraryView.swift:56:16: warning: value 'customBackground' was defined but never used; consider replacing with boolean test
+  54 |         // Selection tint derives from the custom background toward its ink;
+  55 |         // the built-in themes keep their tuned constants.
+  56 |         if let customBackground {
+     |                `- warning: value 'customBackground' was defined but never used; consider replacing with boolean test
+  57 |             selected = Color(hex: Self.blend(canvasHex, with: inkHex, amount: 0.16))
+  58 |         } else {
+
+/Users/Aymes/Atelier/Sources/Atelier/LibraryView.swift:1466:22: warning: 'onChange(of:perform:)' was deprecated in macOS 14.0: Use `onChange` with a two or zero parameter action closure instead.
+1464 |                 Color.clear
+1465 |                     .onAppear { filterChipsWidth = proxy.size.width }
+1466 |                     .onChange(of: proxy.size.width) { filterChipsWidth = $0 }
+     |                      `- warning: 'onChange(of:perform:)' was deprecated in macOS 14.0: Use `onChange` with a two or zero parameter action closure instead.
+1467 |             }
+1468 |         }
+[8/12] Write Objects.LinkFileList
+[9/12] Linking Atelier
+[11/13] Compiling AtelierTests AssetGridTests.swift
+[12/14] Compiling AtelierPackageTests runner.swift
+[12/14] Write Objects.LinkFileList
+[13/14] Linking AtelierPackageTests
+Build complete! (58.06s)
+􀟈  Test run started.
+􀄵  Testing Library Version: 124
+􀄵  Target Platform: arm64e-apple-macos14.0
+􀟈  Suite AtelierInteractionTests started.
+􀟈  Test auditSmartFolderCountAndSidebarCost() started.
+AUDIT smart folder badge=0, actual=1
+AUDIT sidebar 10k assets, 201 tags, sample 1: 1522.089958190918 ms, memberships=20000
+AUDIT sidebar 10k assets, 201 tags, sample 2: 1531.7509174346924 ms, memberships=20000
+AUDIT sidebar 10k assets, 201 tags, sample 3: 1534.930944442749 ms, memberships=20000
+􁁛  Test auditSmartFolderCountAndSidebarCost() passed after 4.634 seconds.
+􁁛  Suite AtelierInteractionTests passed after 4.634 seconds.
+􁁛  Test run with 1 test passed after 4.634 seconds.

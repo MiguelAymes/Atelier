@@ -8,7 +8,6 @@ struct MoodboardWorkspace: View {
     @State private var boardID: UUID?
     @State private var selectedItem: UUID?
     @State private var canvasScale = 0.6
-    @State private var exportError: String?
     @State private var confirmDelete = false
     @State private var newNoteID: UUID?
     private var boardIndex: Int? { model.moodboards.firstIndex { $0.id == boardID } }
@@ -17,10 +16,10 @@ struct MoodboardWorkspace: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
-                Picker("Board", selection: $boardID) {
-                    Text("Choose a board").tag(Optional<UUID>.none)
-                    ForEach(model.moodboards) { Text($0.name).tag(Optional($0.id)) }
-                }.frame(width: 230)
+                CompactSelect(title: "Board", selection: $boardID,
+                    options: [Optional<UUID>.none] + model.moodboards.map { Optional($0.id) }) { id in
+                        model.moodboards.first(where: { $0.id == id })?.name ?? "Choose a board"
+                    }.frame(width: 210)
                 Button { createBoard() } label: {
                     Label("New board", systemImage: "plus")
                 }
@@ -48,11 +47,15 @@ struct MoodboardWorkspace: View {
                         Label("Add note", systemImage: "note.text")
                     }
                     Divider().frame(height: 16)
-                    Menu {
-                        Button("PNG…") { export(pdf: false) }
-                        Button("PDF…") { export(pdf: true) }
-                    } label: {
-                        Label("Export", systemImage: "square.and.arrow.up")
+                    HStack(spacing: 6) {
+                        if model.exportState != .idle { StatusIndicator(state: model.exportState) }
+                        Menu {
+                            Button("PNG…") { export(pdf: false) }
+                            Button("PDF…") { export(pdf: true) }
+                        } label: {
+                            Text(model.exportState == .working ? "Exporting…" : model.exportState == .failure ? "Export again" : "Export")
+                        }
+                        .disabled(model.exportState == .working)
                     }
                     Button { confirmDelete = true } label: {
                         Image(systemName: "trash")
@@ -109,7 +112,6 @@ struct MoodboardWorkspace: View {
             } else {
                 ContentUnavailableView("Build a moodboard", systemImage: "rectangle.3.group", description: Text("Right-click an image card, stack, or folder in the library and choose Add to moodboard. Images arrange themselves on the canvas."))
             }
-            if let exportError { Text(exportError).foregroundStyle(.red).font(.caption) }
         }.padding(16)
         .alert("Delete this moodboard?", isPresented: $confirmDelete) {
             Button("Delete board", role: .destructive) {
@@ -153,14 +155,9 @@ struct MoodboardWorkspace: View {
     }
     private func export(pdf: Bool) {
         guard let board else { return }
-        let panel = NSSavePanel(); panel.allowedContentTypes = [pdf ? .pdf : .png]
-        panel.nameFieldStringValue = board.name + (pdf ? ".pdf" : ".png")
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            do { try BoardExporter.write(board, assets: model.assets, repository: model.repository, to: url, pdf: pdf); exportError = nil }
-            catch { exportError = error.localizedDescription }
-        }
+        model.exportMoodboard(board.id, pdf: pdf)
     }
+
 }
 
 private struct BoardTile: View {

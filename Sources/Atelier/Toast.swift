@@ -4,6 +4,7 @@ import SwiftUI
 /// Auto-dismisses; the presenter replaces any showing toast.
 struct ToastMessage: Identifiable {
     let id = UUID()
+    let createdAt = Date()
     let text: String
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
@@ -20,8 +21,14 @@ struct ToastView: View {
         HStack(spacing: 14) {
             Text(toast.text).font(.system(size: 11)).foregroundStyle(palette.ink).lineLimit(2)
             if let actionTitle = toast.actionTitle {
-                Button(actionTitle) { toast.action?(); dismiss() }
+                TimelineView(.periodic(from: toast.createdAt, by: 0.25)) { context in
+                    Circle().trim(from: 0, to: max(0, 1 - context.date.timeIntervalSince(toast.createdAt) / 8))
+                        .stroke(palette.accent.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90)).frame(width: 12, height: 12)
+                }.accessibilityHidden(true)
+                Button(actionTitle) { dismiss(); toast.action?() }
                     .buttonStyle(PressScale())
+                    .help(actionTitle == "Undo" ? "Undo this library action · ⌥⌘Z" : actionTitle)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(palette.accent)
             }

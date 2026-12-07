@@ -1,0 +1,48 @@
+[0/1] Planning build
+Building for debugging...
+[0/4] Write swift-version--1AB21518FC5DEDBE.txt
+Build complete! (0.26s)
+􀟈  Test run started.
+􀄵  Testing Library Version: 124
+􀄵  Target Platform: arm64e-apple-macos14.0
+􀟈  Test marqueeGestureContract() started.
+􀟈  Test verticalNeighborStaysInTheColumnAndClampsAtEdges() started.
+􀟈  Test marqueeSelectionIntersectsOnlyCoveredCards() started.
+􀟈  Suite AtelierInteractionTests started.
+􀟈  Test correctionsCustomOrderPreservesHiddenItemsAndMultipleSelection() started.
+􀟈  Test emptySpaceDetectionMatchesCardCoverage() started.
+􀟈  Test retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:) started.
+􀟈  Passing 1 argument list → false to retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:)
+􁁛  Test emptySpaceDetectionMatchesCardCoverage() passed after 0.001 seconds.
+􁁛  Test marqueeGestureContract() passed after 0.001 seconds.
+􁁛  Test verticalNeighborStaysInTheColumnAndClampsAtEdges() passed after 0.001 seconds.
+􁁛  Test marqueeSelectionIntersectsOnlyCoveredCards() passed after 0.001 seconds.
+􁁛  Test correctionsCustomOrderPreservesHiddenItemsAndMultipleSelection() passed after 0.014 seconds.
+􀟈  Passing 1 argument list → true to retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:)
+􁁛  Test retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list:) passed after 2.966 seconds.
+􀟈  Test edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:) started.
+􀟈  Passing 1 argument list → false to edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:)
+􀟈  Passing 1 argument list → true to edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:)
+􁁛  Test edgeScrollingMovesContentUnderStationaryDragAndStopsOnDrop(list:) passed after 2.830 seconds.
+􀟈  Test dragScrollTranslationPreservesSlotSpacingAndSidebarStopsScrolling() started.
+􁁛  Test dragScrollTranslationPreservesSlotSpacingAndSidebarStopsScrolling() passed after 0.005 seconds.
+􀟈  Test scrollTargetsKeepFarAssetVisibleAcrossGridAndList() started.
+􁁛  Test scrollTargetsKeepFarAssetVisibleAcrossGridAndList() passed after 0.557 seconds.
+􀟈  Test persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:) started.
+􀟈  Passing 1 argument reduceMotion → false to persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:)
+􀟈  Passing 1 argument reduceMotion → true to persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:)
+􁁛  Test persistedSidebarFoldAnimatesAndRemovesHiddenDropTargets(reduceMotion:) passed after 1.911 seconds.
+􀟈  Test operationFeedbackTracksSelectionAndKeepsRetriesScoped() started.
+􁁛  Test operationFeedbackTracksSelectionAndKeepsRetriesScoped() passed after 0.010 seconds.
+􀟈  Test tagSuggestionsExcludeExistingVariantsAndRankPrefixes() started.
+􁁛  Test tagSuggestionsExcludeExistingVariantsAndRankPrefixes() passed after 0.001 seconds.
+􀟈  Test libraryUndoRestoresOnlyChangedFieldsAndPersists() started.
+􁁛  Test libraryUndoRestoresOnlyChangedFieldsAndPersists() passed after 0.130 seconds.
+􀟈  Test reorderUndoKeepsNewImportsAndBoardUndoKeepsNotes() started.
+􁁛  Test reorderUndoKeepsNewImportsAndBoardUndoKeepsNotes() passed after 0.014 seconds.
+􀟈  Test failedImportRetriesOnlyFailuresAndResolvesFeedback() started.
+􁁛  Test failedImportRetriesOnlyFailuresAndResolvesFeedback() passed after 0.018 seconds.
+􀟈  Test viewSwitchAnchorAndRatingBounds() started.
+􁁛  Test viewSwitchAnchorAndRatingBounds() passed after 0.001 seconds.
+􁁛  Suite AtelierInteractionTests passed after 8.448 seconds.
+􁁛  Test run with 16 tests passed after 8.448 seconds.

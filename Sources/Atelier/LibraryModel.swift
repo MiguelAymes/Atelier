@@ -25,7 +25,9 @@ enum AssetAnalysisState: Equatable {
 final class LibraryModel {
     var appearance: AutomationSettings?
     let repository: LibraryRepository
-    var assets: [Asset] = []
+    var assets: [Asset] = [] { didSet { assetRevision &+= 1 } }
+    private var assetRevision = 0
+    @ObservationIgnored private var sidebarCountCache: (revision: Int, expires: Date, counts: [LibraryScope: Int])?
     var folders: [AssetFolder] = []
     var scope: LibraryScope = .all
     var query = ""
@@ -70,6 +72,18 @@ final class LibraryModel {
     var presentAutomationSettings = false
     var presentCommandPalette = false
     var presentTour = false
+    var libraryUndoActions: [LibraryUndoAction] = []
+    var importState: ActivityState = .idle
+    var exportState: ActivityState = .idle
+    var exportMessage = ""
+    var exportAssetID: UUID?
+    var retryExport: (() -> Void)?
+    var organizeState: ActivityState = .idle
+    var retryOrganize: (() -> Void)?
+    var operationState: ActivityState = .idle
+    var retryImport: (() -> Void)?
+    var operationMessage = ""
+    var retryOperation: (() -> Void)?
     var toast: ToastMessage?
     private var toastDismissTask: Task<Void, Never>?
     var automationSettings = AutomationSettings()
@@ -166,7 +180,7 @@ final class LibraryModel {
     /// Tags are matched case-insensitively everywhere they filter or count,
     /// so "3D render" and "3d Render" read as one tag.
     private func hasTag(_ asset: Asset, _ tag: String) -> Bool {
-        asset.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        asset.tags.contains { Self.tagKey($0) == Self.tagKey(tag) }
     }
 
     private func matchesTagFilter(_ asset: Asset) -> Bool {
@@ -234,7 +248,7 @@ final class LibraryModel {
         // shown in the casing of the earliest asset that carried it.
         var seen = Set<String>()
         var folded: [String] = []
-        for tag in activeAssets.flatMap(\.tags) where seen.insert(tag.lowercased()).inserted {
+        for tag in activeAssets.flatMap(\.tags) where seen.insert(Self.tagKey(tag)).inserted {
             folded.append(tag)
         }
         return folded.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -260,17 +274,34 @@ final class LibraryModel {
         }
     }
 
+    private static func tagKey(_ tag: String) -> String {
+        tag.folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+    }
+
     func count(for scope: LibraryScope) -> Int {
-        switch scope {
-        case .all: activeAssets.count
-        case .favorites: activeAssets.filter(\.isFavorite).count
-        case .recent: activeAssets.filter { $0.added > Date().addingTimeInterval(-7 * 86400) }.count
-        case .untagged: activeAssets.filter { $0.tags.isEmpty }.count
-        case .trash: assets.filter(\.isTrashed).count
-        case .folder(let id): activeAssets.filter { $0.folderIDs.contains(id) }.count
-        case .tag(let tag): activeAssets.filter { hasTag($0, tag) }.count
-        case .category(let category): activeAssets.filter { ($0.category ?? "Uncategorized") == category }.count
+        let revision = assetRevision // Keeps cached reads observed by SwiftUI.
+        let now = Date()
+        if sidebarCountCache?.revision != revision || now >= (sidebarCountCache?.expires ?? .distantPast) {
+            var counts: [LibraryScope: Int] = [:]
+            var expires = Date.distantFuture
+            for asset in assets {
+                if asset.isTrashed { counts[.trash, default: 0] += 1; continue }
+                counts[.all, default: 0] += 1
+                if asset.isFavorite { counts[.favorites, default: 0] += 1 }
+                if asset.tags.isEmpty { counts[.untagged, default: 0] += 1 }
+                let expiry = asset.added.addingTimeInterval(7 * 86400)
+                if expiry > now {
+                    counts[.recent, default: 0] += 1
+                    expires = min(expires, expiry)
+                }
+                counts[.category(asset.category ?? "Uncategorized"), default: 0] += 1
+                for folder in asset.folderIDs { counts[.folder(folder), default: 0] += 1 }
+                for tag in Set(asset.tags.map(Self.tagKey)) { counts[.tag(tag), default: 0] += 1 }
+            }
+            sidebarCountCache = (revision, expires, counts)
         }
+        let key: LibraryScope = if case .tag(let tag) = scope { .tag(Self.tagKey(tag)) } else { scope }
+        return sidebarCountCache?.counts[key] ?? 0
     }
 
     /// Rainbow shelf: order by the hue of the first stored swatch; assets
@@ -296,8 +327,8 @@ final class LibraryModel {
                 && (folder.colorHex == nil || prepared?.matches(hexes: asset.colorHexes) == true)
                 && (!folder.grayscale || ColorSearch.isGrayscale(hexes: asset.colorHexes))
                 && (folder.tags.isEmpty || (folder.matchAllTags
-                    ? folder.tags.allSatisfy { asset.tags.contains($0) }
-                    : folder.tags.contains { asset.tags.contains($0) }))
+                    ? folder.tags.allSatisfy { hasTag(asset, $0) }
+                    : folder.tags.contains { hasTag(asset, $0) }))
                 && asset.rating >= folder.minRating
         }.count
     }
@@ -350,10 +381,7 @@ final class LibraryModel {
 
     /// Rates every selected asset; 0 clears the rating.
     func rateSelected(_ rating: Int) {
-        for id in selectedIDs { mutate(id) { $0.rating = rating } }
-        if !selectedIDs.isEmpty {
-            showToast(rating == 0 ? "Cleared rating" : "Rated \(rating) \(rating == 1 ? "star" : "stars")")
-        }
+        setRating(rating, for: Array(selectedIDs))
     }
 
     // MARK: Batch rename
@@ -559,23 +587,27 @@ final class LibraryModel {
     func importURLs(_ urls: [URL], into folder: UUID? = nil, forceCopy: Bool = false, sources: [URL: BrowserImageSource] = [:]) async {
         guard !isImporting else { return }
         isImporting = true
+        errorMessage = nil
+        retryImport = nil
+        reportActivity(.importFiles, state: .working, message: "Importing assets…")
         importProgress = 0
         defer { isImporting = false }
         let folderID: UUID? = if let folder { folder } else if case .folder(let id) = scope { id } else { nil }
         var files: [URL] = []
+        var failures: [String] = []
+        var failedURLs: [URL] = []
         for url in urls where url.isFileURL {
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
                 do { files.append(contentsOf: try await repository.files(in: url)) }
-                catch { errorMessage = error.localizedDescription }
+                catch { failures.append("\(url.lastPathComponent): \(error.localizedDescription)"); failedURLs.append(url) }
             } else { files.append(url) }
         }
         var added = 0
         var duplicates = 0
         var restored = 0
         var repaired = 0
-        var failures: [String] = []
         var firstID: UUID?
         for (index, url) in files.enumerated() {
             status = "Importing \(index + 1) of \(files.count) · \(url.lastPathComponent)"
@@ -614,7 +646,7 @@ final class LibraryModel {
                         if firstID == nil { firstID = existing.id }
                     } else { duplicates += 1 }
                 }
-            } catch { failures.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            } catch { failures.append("\(url.lastPathComponent): \(error.localizedDescription)"); failedURLs.append(url) }
             importProgress = Double(index + 1) / Double(max(files.count, 1))
         }
         if let firstID { selectedIDs = [firstID] }
@@ -627,6 +659,15 @@ final class LibraryModel {
         if files.isEmpty { status = "No files found to import." }
         if !failures.isEmpty {
             errorMessage = "\(failures.count) files could not be imported.\n\n" + failures.prefix(5).joined(separator: "\n")
+            let retryURLs = failedURLs
+            let retry: () -> Void = { [weak self] in
+                guard let self else { return }
+                Task { await self.importURLs(retryURLs, into: folder, forceCopy: forceCopy, sources: sources) }
+            }
+            retryImport = retry
+            reportActivity(.importFiles, state: .failure, message: "\(failures.count) files could not be imported", retry: retry)
+        } else {
+            reportActivity(.importFiles, state: .success, message: status.isEmpty ? "Import complete" : status)
         }
     }
 
@@ -645,10 +686,11 @@ final class LibraryModel {
         let reordered = AssetOrder.moving(expanded, before: target, in: all)
         // Preview passes apply novel moves only (re-entering the same slot
         // must not re-publish the grid); the committing drop always saves.
-        guard reordered != all || persist else { return }
+        guard reordered != all else { return }
         customOrder = reordered
         guard persist else { return }
         scheduleOrderSave(reordered)
+        recordOrderUndo(all)
     }
 
     /// The grid gesture's commit: exactly the dragged card, no stack
@@ -683,9 +725,10 @@ final class LibraryModel {
         guard reordered != all else { return }
         customOrder = reordered
         scheduleOrderSave(reordered)
+        recordOrderUndo(all)
     }
 
-    private func scheduleOrderSave(_ reordered: [UUID]) {
+    func scheduleOrderSave(_ reordered: [UUID]) {
         let previous = orderSaveTask
         orderSaveTask = Task {
             await previous?.value
@@ -744,27 +787,12 @@ final class LibraryModel {
 
     /// Files dragged assets into a folder (skipping existing members).
     func fileAssets(_ ids: [UUID], into folderID: UUID) {
-        var count = 0
-        for id in ids {
-            guard let asset = assets.first(where: { $0.id == id }), !asset.folderIDs.contains(folderID) else { continue }
-            mutate(id) { $0.folderIDs.insert(folderID) }
-            count += 1
-        }
-        guard count > 0 else { return }
         let name = folders.first(where: { $0.id == folderID })?.name ?? "folder"
-        showToast("Added \(count) \(count == 1 ? "asset" : "assets") to \(name)")
+        changeAssets(ids, field: \.folderIDs, title: "Added to \(name)") { $0.union([folderID]) }
     }
 
-    /// Applies a tag to dragged assets that don't carry it yet.
     func tagAssets(_ ids: [UUID], with tag: String) {
-        var count = 0
-        for id in ids {
-            guard let asset = assets.first(where: { $0.id == id }), !asset.tags.contains(tag) else { continue }
-            mutate(id) { $0.tags.append(tag) }
-            count += 1
-        }
-        guard count > 0 else { return }
-        showToast("Tagged \(count) \(count == 1 ? "asset" : "assets") “\(tag)”")
+        changeAssets(ids, field: \.tags, title: "Tagged “\(tag)”") { TagEditing.unique($0 + [tag]) }
     }
 
     /// Maps dropped file URLs back to the assets they belong to — internal
@@ -780,26 +808,18 @@ final class LibraryModel {
     /// Files dragged assets under a sidebar category (dropping a card on a
     /// category row adopts that category).
     func assignCategory(_ category: String, to ids: [UUID]) {
-        var count = 0
-        for id in ids {
-            guard let asset = assets.first(where: { $0.id == id }), asset.category != category else { continue }
-            mutate(id) { $0.category = category }
-            count += 1
-        }
-        guard count > 0 else { return }
-        showToast("Filed \(count) \(count == 1 ? "asset" : "assets") under \(category)")
+        changeAssets(ids, field: \.category, title: "Moved to \(category)") { _ in category }
     }
 
     func trashSelected() {
         let ids = Array(selectedIDs)
-        for id in ids { mutate(id) { $0.isTrashed = true } }
+        trashAssets(ids)
         selectedIDs = []
-        status = "Moved \(ids.count) \(ids.count == 1 ? "asset" : "assets") to Trash. You can restore them from the sidebar."
-        showToast("Moved \(ids.count) \(ids.count == 1 ? "asset" : "assets") to Trash", actionTitle: "Undo") { [weak self] in
-            guard let self else { return }
-            for id in ids where self.assets.contains(where: { $0.id == id }) { self.mutate(id) { $0.isTrashed = false } }
-            self.status = "Restored \(ids.count) \(ids.count == 1 ? "asset" : "assets")."
-        }
+    }
+
+    func trashAssets(_ ids: [UUID]) {
+        changeAssets(ids, field: \.isTrashed, title: "Moved \(ids.count) assets to Trash") { _ in true }
+        selectedIDs.subtract(ids)
     }
 
     func restoreSelected() {
@@ -841,7 +861,7 @@ final class LibraryModel {
         toast = ToastMessage(text: text, actionTitle: actionTitle, action: action)
         let id = toast!.id
         toastDismissTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(actionTitle == nil ? 5 : 8))
             guard !Task.isCancelled, let self, self.toast?.id == id else { return }
             self.toast = nil
         }
@@ -919,6 +939,7 @@ final class LibraryModel {
     }
 
     func export(_ asset: Asset) {
+        guard exportState != .working else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = asset.originalName
         panel.title = "Export original"
@@ -926,12 +947,19 @@ final class LibraryModel {
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             Task { @MainActor in
+                self.exportAssetID = asset.id
+                self.errorMessage = nil
+                self.reportActivity(.export, state: .working, message: "Exporting \(asset.name)…")
                 do {
                     // NSSavePanel authorizes replacement, but the repository deliberately preserves existing files.
                     // Ask for another filename if one is already present.
                     try await self.repository.export(asset, to: url)
                     self.status = "Exported \(asset.originalName)"
-                } catch { self.errorMessage = error.localizedDescription }
+                    self.reportActivity(.export, state: .success, message: self.status)
+                } catch {
+                    self.errorMessage = error.localizedDescription
+                    self.reportActivity(.export, state: .failure, message: "Export failed: \(error.localizedDescription)") { [weak self] in self?.export(asset) }
+                }
             }
         }
     }
@@ -995,6 +1023,7 @@ final class LibraryModel {
         analysisTotal += additions.count
         guard analysisTask == nil else { return }
         isOrganizing = true
+        reportActivity(.organize, state: .working, message: "Organizing assets…")
         analysisTask = Task { await processAnalysisQueue() }
     }
 
@@ -1007,6 +1036,7 @@ final class LibraryModel {
 
     private func processAnalysisQueue() async {
         var failures = 0
+        var retryIDs = Set<UUID>()
         defer {
             analysisTask = nil
             processingID = nil
@@ -1031,12 +1061,14 @@ final class LibraryModel {
             } catch {
                 if Task.isCancelled { break }
                 failures += 1
+                retryIDs.insert(id)
                 mutate(id) { $0.analysisError = error.localizedDescription }
                 showAnalysisResult(false, for: id)
                 // A missing/incompatible model affects the whole batch. Stop instead of repeating thousands of failed requests.
                 if case AnalysisError.localModelUnavailable = error {
                     automationSuspended = true
                     errorMessage = error.localizedDescription
+                    retryIDs.formUnion(analysisQueue)
                     analysisQueue = []
                     queuedAnalysisIDs = []
                 }
@@ -1053,6 +1085,14 @@ final class LibraryModel {
         organizingStatus = Task.isCancelled ? "Organization stopped. Completed results are saved."
             : "Organized \(analysisCompleted - failures) \(analysisCompleted - failures == 1 ? "asset" : "assets")" + (failures > 0 ? " · \(failures) need attention" : "")
         status = organizingStatus
+        if Task.isCancelled {
+            reportActivity(.organize, state: .idle, message: organizingStatus)
+        } else if !retryIDs.isEmpty {
+            let ids = Array(retryIDs)
+            reportActivity(.organize, state: .failure, message: organizingStatus) { [weak self] in self?.organize(ids: ids) }
+        } else {
+            reportActivity(.organize, state: .success, message: organizingStatus)
+        }
     }
 
     func finishSaving() async {

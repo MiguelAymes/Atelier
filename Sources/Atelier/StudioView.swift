@@ -24,6 +24,21 @@ struct StudioView: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.frame(minWidth: 980, idealWidth: 1120, minHeight: 680, idealHeight: 780)
+        .overlay(alignment: .bottom) {
+            if let toast = model.toast {
+                ToastView(toast: toast, palette: Palette(settings: model.appearance, systemDark: model.systemIsDark)) { model.toast = nil }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !model.exportMessage.isEmpty, model.exportState != .idle {
+                HStack {
+                    StatusIndicator(state: model.exportState)
+                    Text(model.exportMessage).font(.panelBody).lineLimit(1)
+                    if model.exportState == .failure, let retry = model.retryExport { Button("Retry", action: retry).buttonStyle(PressScale()) }
+                    Spacer()
+                }.padding(10)
+            }
+        }
     }
 }
 
@@ -55,7 +70,7 @@ struct StudioImage: View {
                 if pinchStart == nil { pinchStart = zoom }
                 zoom = min(12, max(1, (pinchStart ?? 1) * value))
             }.onEnded { _ in pinchStart = nil })
-            .onTapGesture(count: 2) { zoom = 1; pan = .zero }
+            .modifier(ImmediateClick(doubleClick: { zoom = 1; pan = .zero }))
         }
         .background(.black.opacity(0.9))
         .task(id: asset.id) {
