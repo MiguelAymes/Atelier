@@ -1,6 +1,6 @@
 # Atelier — Progress & Handoff
 
-Last updated: 2026-12-12. Latest release: Atelier 0.4.2 (build 13), installed at `/Applications/Atelier.app`. The watched-folder feature, dark/light theme fixes, and scrolling/thumbnail performance fixes are implemented and live-checked against the user's library (2,497 active assets; 47 in Trash). Release suite: 103 tests passed; installed executable matches the packaged build and its signature verifies. See items 55–57 and `docs/watched-folders.md`, `docs/scrolling-2026-12-12.md` for current implementation and validation.
+Last updated: 2026-12-12. Current release version: Atelier 0.5.1 (build 14). This release includes the watched-folder feature, dark/light theme fixes, and scrolling/thumbnail performance fixes. The user confirmed the scrolling fixes work. The same app code previously passed 103 release tests and was live-checked against the existing library. The earlier local 0.4.2 label was a numbering mistake: the current code descends from the already published v0.5.0 tag. Version 0.5.1 restores increasing release numbers and packages those fixes for download. See items 55–58 and `docs/watched-folders.md`, `docs/scrolling-2026-12-12.md` for implementation and validation.
 
 ## What this app is
 
@@ -256,3 +256,6 @@ Known-broken synthetic paths: `type` (unicode keystrokes), drags (see above), �
     - **Validation:** 103 release tests passed, including new checks for downsampling, immediate cache reuse, bounded work, coalescing, cancellation, library/revision cache separation, and moodboard stack eligibility. Installed 0.4.2 (13), verified its signature and binary checksum against the packaged build. Repeatedly scrolled through the real library, confirmed thumbnails, selected a newly revealed card and opened its moodboard submenu. A follow-up profile during scrolling contained no eager `moodboardImageIDs` work. Frame-rate benchmarking remains open; that profile included accessibility observation and is not comparable as a CPU benchmark.
 
 57. **Vector imports and library maintenance (2026-12-12)** — imports include supported vector formats with generated previews; repository and analyzer handle vector assets. README and feature notes describe watched folders and supported source behavior. Added core vector import tests and watched-folder repository/model tests. Full release suite passed with 103 tests (four opt-in integrations skipped).
+
+
+58. **Release numbering and downloadable update (2026-12-12)** — corrected the app version to 0.5.1 (build 14), following the existing GitHub v0.5.0 release. Historical 0.4.1/0.4.2 references above describe the local builds used during development; the source includes v0.5.0 as an ancestor. Prepared an Apple silicon release archive with Atelier.app and the HTML/PDF user guides. Release notes explicitly identify Apple silicon and macOS 15+. The user confirmed the scrolling fix works before this metadata-only release correction.

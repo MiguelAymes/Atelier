@@ -1,5 +1,7 @@
 # Atelier
 
+[Download Atelier v0.5.1](https://github.com/MiguelAymes/Atelier/releases/tag/v0.5.1) — Apple silicon, macOS 15 or later. Includes watched folders and scrolling/thumbnail performance fixes.
+
 [Open the plain-language user guide](docs/Atelier-User-Guide.html) — four step-by-step workflows, practical examples, expandable feature explanations, search, shortcuts, troubleshooting, and a print layout in one offline HTML file.
 
 A native macOS reference library inspired by Eagle's collect, organize, and browse workflow. Built with SwiftUI and AppKit, with SQLite metadata and a managed local file library. No third-party Swift dependencies. Local recognition needs no account; optional cloud providers require your own connection.
