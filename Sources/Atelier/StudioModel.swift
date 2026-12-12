@@ -7,16 +7,6 @@ enum StudioTab: String, CaseIterable, Identifiable {
 }
 
 extension LibraryModel {
-    var browserAssets: [Asset] {
-        let visible = visibleAssets
-        let grouped = Dictionary(grouping: visible.compactMap { asset in asset.stackID.map { ($0, asset) } }, by: { $0.0 })
-        let covers = grouped.mapValues { members in members.first(where: { $0.1.isStackCover == true })?.1.id ?? members[0].1.id }
-        return visible.filter { asset in
-            guard let stack = asset.stackID else { return true }
-            return expandedStacks.contains(stack) || covers[stack] == asset.id
-        }
-    }
-
     func stackCount(for asset: Asset) -> Int {
         guard let id = asset.stackID else { return 0 }
         return assets.filter { !$0.isTrashed && $0.stackID == id }.count
@@ -54,7 +44,7 @@ extension LibraryModel {
     func moodboardImageIDs(for ids: Set<UUID>) -> [UUID] {
         let stacks = Set(assets.filter { ids.contains($0.id) && !$0.isTrashed }.compactMap(\.stackID))
         return assets.filter {
-            !$0.isTrashed && $0.kind == .image && (ids.contains($0.id) || $0.stackID.map { stacks.contains($0) } == true)
+            !$0.isTrashed && $0.isVisualImage && (ids.contains($0.id) || $0.stackID.map { stacks.contains($0) } == true)
         }.map(\.id)
     }
 

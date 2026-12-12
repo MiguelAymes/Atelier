@@ -19,6 +19,7 @@ struct Palette: Equatable {
     let ink: Color
     let secondary: Color
     let accent: Color
+    let onAccent: Color
     let selected: Color
     let line: Color
 
@@ -50,7 +51,9 @@ struct Palette: Equatable {
         else { inkHex = textHex }
         ink = Color(hex: inkHex)
         secondary = Color(hex: dark ? "#B0B7AB" : "#6E7069")
-        accent = Color(hex: settings?.accentHex ?? (dark ? "#A8BEA4" : "#4C634D"))
+        let accentHex = settings?.accentHex ?? (dark ? "#A8BEA4" : "#4C634D")
+        accent = Color(hex: accentHex)
+        onAccent = Self.contrastingInk(for: accentHex)
         // Selection tint derives from the custom background toward its ink;
         // the built-in themes keep their tuned constants.
         if let customBackground {
@@ -70,6 +73,16 @@ struct Palette: Equatable {
     private static func luminance(_ hex: String) -> Double {
         guard let rgb = channels(hex) else { return 0 }
         return (rgb.0 * 0.2126 + rgb.1 * 0.7152 + rgb.2 * 0.0722) / 255
+    }
+
+    private static func contrastingInk(for hex: String) -> Color {
+        guard let rgb = channels(hex) else { return .white }
+        func linear(_ channel: Double) -> Double {
+            let value = channel / 255
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let light = linear(rgb.0) * 0.2126 + linear(rgb.1) * 0.7152 + linear(rgb.2) * 0.0722
+        return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? .black : .white
     }
 
     private static func blend(_ base: String, with overlay: String, amount: Double) -> String {
@@ -201,8 +214,16 @@ struct LibraryView: View {
     @State private var browserAnchor: UUID?
     @State private var scrollPosition = ScrollPosition()
     @State private var autoscrollTask: Task<Void, Never>? = nil
-    @State private var cardFrames: [UUID: CGRect] = [:]
+    @State private var cardGeometry = CardFrameStore()
     @State private var cardDrag = CardDragModel()
+
+    init(model: LibraryModel, cardDrag: CardDragModel = CardDragModel(), sidebarDefaults: UserDefaults = .standard) {
+        self.model = model
+        _cardDrag = State(initialValue: cardDrag)
+        _categoriesExpanded = AppStorage(wrappedValue: true, "Atelier.sidebar.categoriesExpanded", store: sidebarDefaults)
+        _foldersExpanded = AppStorage(wrappedValue: true, "Atelier.sidebar.foldersExpanded", store: sidebarDefaults)
+        _tagsExpanded = AppStorage(wrappedValue: true, "Atelier.sidebar.tagsExpanded", store: sidebarDefaults)
+    }
 
     /// Reading `model.appearance` here makes the whole window re-render the
     /// moment the theme changes, and feeds the palette to every child view.
@@ -328,13 +349,14 @@ struct LibraryView: View {
             .padding(28).frame(width: 420)
         }
         .sheet(isPresented: $model.presentAutomationSettings) { AutomationSettingsView(model: model) }
+        .sheet(isPresented: $model.presentWatchedFolders) { WatchedFoldersView(model: model) }
         .background {
             Button("Search") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden()
         }
         .onChange(of: model.scope) { _, _ in gridFocused = true; browserAnchor = nil }
         .onChange(of: model.browserAssets.map(\.id)) { _, ids in
             let displayed = Set(ids)
-            cardFrames = cardFrames.filter { displayed.contains($0.key) }
+            cardGeometry.frames = cardGeometry.frames.filter { displayed.contains($0.key) }
         }
         .onChange(of: model.query) { _, _ in model.selectedIDs = [] }
         .onChange(of: model.kind) { _, _ in model.selectedIDs = [] }
@@ -342,8 +364,9 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var sidebarSections: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        LazyVStack(alignment: .leading, spacing: 4) {
             sidebarLibrary
+            sidebarWatchedFolders
             sidebarCategories
             sidebarFolders
             sidebarSmartFolders
@@ -362,6 +385,33 @@ struct LibraryView: View {
         navigationRow("Favorites", symbol: "heart", scope: .favorites)
         navigationRow("Recently added", symbol: "clock", scope: .recent)
         navigationRow("Untagged", symbol: "tag.slash", scope: .untagged)
+    }
+
+    @ViewBuilder private var sidebarWatchedFolders: some View {
+        HStack {
+            EyebrowLabel("WATCHED FOLDERS")
+            Spacer()
+            Button { model.presentWatchedFolders = true } label: { Image(systemName: "folder.badge.gearshape") }
+                .buttonStyle(PressScale()).accessibilityLabel("Manage watched folders")
+        }.padding(.horizontal, 14).padding(.top, 24).padding(.bottom, 8)
+        if model.watchedFolders.isEmpty {
+            Button { model.presentWatchedFolders = true } label: {
+                Label("Connect folders…", systemImage: "plus").font(.panelBody)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            }.buttonStyle(PressScale()).accessibilityLabel("Connect watched folders")
+        } else {
+            ForEach(model.watchedFolders) { folder in
+                navigationRow(folder.name, symbol: folder.isPaused ? "pause.circle" : folder.isUnavailable ? "externaldrive.badge.exclamationmark" : "folder.badge.arrow.trianglehead.2.clockwise",
+                    scope: .watched(folder.id))
+                    .contextMenu {
+                        Button("Manage watched folders…") { model.presentWatchedFolders = true }
+                        Button("Scan now") { Task { await model.scanWatchedFolders(folderID: folder.id) } }
+                            .disabled(model.isScanningFolders || folder.isPaused)
+                        Button(folder.isPaused ? "Resume watching" : "Pause watching") { Task { await model.pauseWatchedFolder(folder) } }
+                            .disabled(model.isScanningFolders)
+                    }
+            }
+        }
     }
 
     @ViewBuilder
@@ -426,7 +476,7 @@ struct LibraryView: View {
                 acceptsImport: !model.isImporting),
             file: file)
             .contextMenu {
-                moodboardMenu(model.assets.filter { !$0.isTrashed && $0.kind == .image && $0.folderIDs.contains(folder.id) }.map(\.id), name: folder.name)
+                moodboardMenu(model.assets.filter { !$0.isTrashed && $0.isVisualImage && $0.folderIDs.contains(folder.id) }.map(\.id), name: folder.name)
                 Divider()
                 Button { renamingFolder = folder; folderName = folder.name } label: {
                     Label("Rename…", systemImage: "pencil")
@@ -439,7 +489,8 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var sidebarTags: some View {
-        if !model.tags.isEmpty {
+        let tags = model.tags
+        if !tags.isEmpty {
             HStack {
                 SidebarSectionHeader(title: "TAGS", expanded: $tagsExpanded)
                 Spacer()
@@ -456,8 +507,11 @@ struct LibraryView: View {
                         : "Showing assets that carry ANY selected tag")
                 }
             }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
-            FoldingSection(expanded: tagsExpanded, motion: SidebarFold.motion(reduceMotion: reduceMotion)) {
-                ForEach(model.tags, id: \.self) { tag in
+            // Keep rows directly in the sidebar's lazy stack. A measured
+            // folding VStack eagerly creates thousands of offscreen rows,
+            // including when collapsed.
+            if tagsExpanded {
+                ForEach(tags, id: \.self) { tag in
                     tagRow(tag)
                 }
             }
@@ -693,7 +747,7 @@ struct LibraryView: View {
     /// one dictionary pass per drag update, no per-card work.
     private var marqueeTick: Set<UUID> {
         guard let rect = marquee.normalizedRect else { return [] }
-        return GridGeometry.selection(in: rect, frames: cardFrames)
+        return GridGeometry.selection(in: rect, frames: cardGeometry.frames)
     }
 
     /// The live selection: cards under the band, plus cards that scrolled
@@ -708,7 +762,7 @@ struct LibraryView: View {
         marquee.lastOffset = marquee.scrollOffset
         if !scrolled, marquee.viewportHeight > 0, let rect = marquee.normalizedRect {
             marquee.accumulated = marquee.accumulated.filter { id in
-                guard let frame = cardFrames[id] else { return false }
+                guard let frame = cardGeometry.frames[id] else { return false }
                 return rect.intersects(frame)
                     || frame.maxY <= 0            // scrolled off above
                     || frame.minY >= marquee.viewportHeight  // scrolled off below
@@ -718,7 +772,7 @@ struct LibraryView: View {
         // Recompute every tick: during auto-scroll the accumulated set can
         // stay the same while the cards physically slide, and cached viewport
         // rectangles would otherwise detach from their cards.
-        marquee.highlightedFrames = marquee.accumulated.compactMap { cardFrames[$0] }
+        marquee.highlightedFrames = marquee.accumulated.compactMap { cardGeometry.frames[$0] }
         guard final else { return }
         var selection = marquee.accumulated
         if marquee.additive { selection.formUnion(model.selectedIDs) }
@@ -736,7 +790,7 @@ struct LibraryView: View {
                 if marquee.start == nil {
                     // Only begin on empty space: a start inside any card
                     // belongs to that card's own drag (filing, export).
-                    guard GridGeometry.startsOnEmptySpace(value.startLocation, frames: cardFrames) else { return }
+                    guard GridGeometry.startsOnEmptySpace(value.startLocation, frames: cardGeometry.frames) else { return }
                     marquee.start = value.startLocation
                     marquee.additive = NSEvent.modifierFlags.contains(.command)
                     marquee.accumulated = []
@@ -841,11 +895,12 @@ struct LibraryView: View {
                                 stackCount: model.stackCount(for: asset),
                                 marqueeActive: marquee.start != nil,
                                 onCardFrame: { frame in
-                                    guard cardFrames[asset.id] != frame else { return }
-                                    cardFrames[asset.id] = frame
+                                    guard cardGeometry.frames[asset.id] != frame else { return }
+                                    cardGeometry.frames[asset.id] = frame
                                 },
                                 zoomNamespace: previewZoom,
                                 zoomed: model.previewImageAsset?.id == asset.id || model.previewVideoAsset?.id == asset.id || model.previewAnimatedAsset?.id == asset.id)
+                                .equatable()
                                 .contentShape(Rectangle())
                                 .contextMenu {
                                     Button { model.preview(asset) } label: { Label("Quick Look", systemImage: "eye") }
@@ -875,7 +930,7 @@ struct LibraryView: View {
                                     withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.preview(asset) }
                                 }))
                                 .modifier(AssetDragSystem(model: model, drag: cardDrag, asset: asset,
-                                    index: index, frames: $cardFrames))
+                                    index: index, frames: cardGeometry.binding))
                                 // Insertion/removal animation for imports and
                                 // trash — but identity during a drag commit,
                                 // so the reorder's structural diff can never
@@ -913,6 +968,7 @@ struct LibraryView: View {
                 .onKeyPress(KeyEquivalent("5")) { model.rateSelected(5); return .handled }
                 .onKeyPress(KeyEquivalent("0")) { model.rateSelected(0); return .handled }
                 .coordinateSpace(name: "gridArea")
+                .modifier(AssetGridScrollActivity())
             .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { cardDrag.gridGlobalOrigin = $0 }
                 .overlay(alignment: .trailing) { indexScrubber() }
                 .overlay(alignment: .topLeading) { marqueeOverlay }
@@ -977,10 +1033,10 @@ struct LibraryView: View {
                             withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.preview(asset) }
                         }))
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("gridArea")) } action: { frame in
-                            if cardFrames[asset.id] != frame { cardFrames[asset.id] = frame }
+                            if cardGeometry.frames[asset.id] != frame { cardGeometry.frames[asset.id] = frame }
                         }
                         .modifier(AssetDragSystem(model: model, drag: cardDrag, asset: asset,
-                            index: index, frames: $cardFrames))
+                            index: index, frames: cardGeometry.binding))
                         .contextMenu { assetMenu(asset) }
                         .opacity(model.draggingIDs.contains(asset.id) ? 0 : 1)
                         // Nil during a drag commit: a value-scoped animation armed in
@@ -1234,7 +1290,7 @@ struct LibraryView: View {
         Button("Select all") { model.selectAllVisibleAssets(); gridFocused = true }
             .disabled(model.visibleAssets.isEmpty).help("Select every asset in this view · ⌘A")
         Button("Select all images") { model.selectAllVisibleImages(); gridFocused = true }
-            .disabled(!model.visibleAssets.contains { $0.kind == .image })
+            .disabled(!model.visibleAssets.contains { $0.isVisualImage })
         if !model.selectedIDs.isEmpty {
             Button("Deselect") { model.deselectAll() }.foregroundStyle(palette.secondary)
         }
@@ -1289,6 +1345,7 @@ struct LibraryView: View {
         case .favorites: return "Tap the heart on an asset to keep it in this collection."
         case .trash: return "Assets you remove appear here. You can restore them whenever you need."
         case .untagged: return "New assets without tags will appear here."
+        case .watched: return "New files from this folder appear automatically. Open Watched Folders to check its scan status."
         default: return "Import files or add assets to this collection from the inspector."
         }
     }
@@ -1360,7 +1417,7 @@ struct LibraryView: View {
     }
 
     private func imagePreviewPosition(for asset: Asset) -> (position: Int, total: Int) {
-        let images = model.visibleAssets.filter { $0.kind == .image }
+        let images = model.visibleAssets.filter { $0.isVisualImage }
         return ((images.firstIndex(where: { $0.id == asset.id }) ?? 0) + 1, images.count)
     }
 
@@ -1554,7 +1611,7 @@ struct LibraryView: View {
     private func switchDisplayMode(to mode: AssetDisplayMode) {
         guard model.displayMode != mode else { return }
         browserAnchor = BrowserPosition.anchor(order: model.browserAssets.map(\.id), selected: model.selectedIDs,
-                                               frames: cardFrames, height: cardDrag.viewportSize.height)
+                                               frames: cardGeometry.frames, height: cardDrag.viewportSize.height)
         model.displayMode = mode
     }
 
@@ -1617,7 +1674,15 @@ struct LibraryView: View {
 
     private func cardMoodboardMenu(_ asset: Asset) -> some View {
         let ids = model.selectedIDs.contains(asset.id) ? model.selectedIDs : [asset.id]
-        return moodboardMenu(model.moodboardImageIDs(for: ids), name: asset.name)
+        return Menu("Add to moodboard") {
+            ForEach(model.moodboards) { board in
+                Button(board.name) { model.addToMoodboard(model.moodboardImageIDs(for: ids), boardID: board.id) }
+            }
+            if !model.moodboards.isEmpty { Divider() }
+            Button("New moodboard…") {
+                newMoodboardRequest = MoodboardCreationRequest(imageIDs: model.moodboardImageIDs(for: ids), name: asset.name)
+            }
+        }.disabled(model.moodboardEligibleIDs.isDisjoint(with: ids))
     }
 
     private func moodboardMenu(_ ids: [UUID], name: String) -> some View {
@@ -1664,8 +1729,8 @@ struct LibraryView: View {
         let assets = model.browserAssets
         guard !assets.isEmpty else { return }
         if let current = assets.first(where: { model.selectedIDs.contains($0.id) }),
-           let frame = cardFrames[current.id],
-           let neighbor = GridGeometry.verticalNeighbor(of: frame, frames: cardFrames, down: down),
+           let frame = cardGeometry.frames[current.id],
+           let neighbor = GridGeometry.verticalNeighbor(of: frame, frames: cardGeometry.frames, down: down),
            assets.contains(where: { $0.id == neighbor }) {
             model.selectedIDs = [neighbor]
         } else {
@@ -1915,6 +1980,7 @@ extension LibraryScope {
         case .untagged: "scope:untagged"
         case .trash: "scope:trash"
         case .folder(let id): "folder:\(id.uuidString)"
+        case .watched(let id): "watched:\(id.uuidString)"
         case .tag(let tag): "tag:\(tag)"
         case .category(let category): "category:\(category)"
         }
@@ -1937,6 +2003,9 @@ struct SidebarDropRegistration: ViewModifier {
                 registerFrame()
             }
             .onChange(of: expanded) { _, _ in registerFrame() }
+            // Lazy rows can reappear with unchanged geometry and retained
+            // state, so a geometry-change callback alone will not re-register.
+            .onAppear { registerFrame() }
             .onDisappear { drag?.sidebarTargets[key] = nil }
     }
 
@@ -2072,7 +2141,7 @@ struct AssetCard: View, Equatable {
                     .background(palette.sidebar)
                     .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
                     .modifier(ZoomMatch(namespace: zoomNamespace, id: asset.id, active: zoomed))
-                if asset.kind != .image {
+                if !asset.isVisualImage {
                     Image(systemName: asset.kind.symbol).font(.system(size: 11))
                         .padding(7).background(.regularMaterial, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous)).padding(8)
                 }
@@ -2080,6 +2149,12 @@ struct AssetCard: View, Equatable {
                     Label("\(stackCount)", systemImage: "square.stack.fill")
                         .font(.system(size: 10)).padding(6).background(.regularMaterial, in: Capsule())
                         .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+                if asset.sourceMissing == true {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        .padding(7).background(palette.canvas, in: Capsule()).padding(8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .accessibilityLabel("Source file missing")
                 }
                 if asset.rating > 0 {
                     Text(String(repeating: "★", count: asset.rating))
@@ -2217,29 +2292,6 @@ private struct AssetAnalysisBadge: View {
     }
 }
 
-/// Decoded thumbnails kept in memory so re-created cells paint their
-/// FIRST frame: LazyVGrid re-realizes cells on far moves, and a fresh
-/// ThumbnailView starting empty waited on a queued disk load — a visible
-/// band of blank cards for the load's duration.
-private enum ThumbnailMemoryCache {
-    /// NSCache is itself thread-safe; every access site is MainActor.
-    @MainActor static let cache: NSCache<NSString, NSImage> = {
-        let cache = NSCache<NSString, NSImage>()
-        cache.totalCostLimit = 512 << 20
-        return cache
-    }()
-    static func key(_ asset: Asset, revision: Int) -> NSString {
-        "\(asset.id)-\(revision)" as NSString
-    }
-}
-
-/// Boxes a decoded thumbnail so it can cross out of the detached decode
-/// task (NSImage is not Sendable).
-private struct SendableImage: @unchecked Sendable {
-    let image: NSImage?
-    let memoryCost: Int
-}
-
 struct ThumbnailView: View {
     let asset: Asset
     let repository: LibraryRepository
@@ -2259,6 +2311,8 @@ struct ThumbnailView: View {
     // the scrubbed position (moving again pauses and scrubs).
     @State private var isScrubPlaying = false
     @State private var isGIFPlaying = false
+    @State private var pointerInside = false
+    @Environment(\.assetGridIsScrolling) private var isScrolling
     @Environment(\.palette) private var palette
 
     init(asset: Asset, repository: LibraryRepository, revision: Int) {
@@ -2267,8 +2321,7 @@ struct ThumbnailView: View {
         self.revision = revision
         // Synchronous memory hit: a re-created cell renders its thumbnail
         // on the first frame instead of flashing empty.
-        _image = State(initialValue: ThumbnailMemoryCache.cache.object(
-            forKey: ThumbnailMemoryCache.key(asset, revision: revision)))
+        _image = State(initialValue: ThumbnailLoader.shared.cachedImage(asset: asset, repository: repository, revision: revision))
     }
 
     private var canPlayVideoOnHover: Bool {
@@ -2305,7 +2358,28 @@ struct ThumbnailView: View {
         playbackDelay = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, isHoveringVideo else { return }
-            isVideoPlaying = true
+            if asset.fileExtension == "WEBM" { isVideoPlaying = true }
+            else {
+                beginVideoScrub(url: repository.fileURL(for: asset))
+                isScrubPlaying = true
+            }
+        }
+    }
+
+    private func startHover() {
+        guard !isScrolling else { return }
+        if asset.fileExtension == "GIF" {
+            playbackDelay?.cancel()
+            playbackDelay = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled, !isScrolling else { return }
+                isGIFPlaying = true
+            }
+        } else if asset.kind == .video {
+            isHoveringVideo = true
+            if playbackDelay == nil && videoScrubPlayer == nil && !isVideoPlaying {
+                scheduleVideoPlayback()
+            }
         }
     }
 
@@ -2354,17 +2428,13 @@ struct ThumbnailView: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location):
-                    if asset.kind == .video, geometry.size.width > 0 {
-                        if videoScrubPlayer == nil {
-                            beginVideoScrub(url: repository.fileURL(for: asset))
-                            scheduleScrubPlay()
-                        }
+                    if !isScrolling, asset.kind == .video, geometry.size.width > 0 {
                         let moved = lastHoverPoint.map { hypot($0.x - location.x, $0.y - location.y) > 1.5 } ?? true
                         lastHoverPoint = location
                         if moved {
                             isScrubPlaying = false
                             videoScrubFraction = min(1, max(0, location.x / geometry.size.width))
-                            scheduleScrubPlay()
+                            if videoScrubPlayer != nil { scheduleScrubPlay() }
                         }
                     }
                 case .ended:
@@ -2373,47 +2443,18 @@ struct ThumbnailView: View {
             }
         }
         .onHover { hovering in
-            if hovering {
-                if asset.fileExtension == "GIF" { isGIFPlaying = true }
-                else if asset.kind == .video {
-                    isHoveringVideo = true
-                    if asset.fileExtension == "WEBM" {
-                        // WebM runs through WebKit, which cannot seek on
-                        // demand — keep the delayed autoplay for it.
-                        if playbackDelay == nil && !isVideoPlaying { scheduleVideoPlayback() }
-                    } else if videoScrubPlayer == nil {
-                        beginVideoScrub(url: repository.fileURL(for: asset))
-                        scheduleScrubPlay()
-                    }
-                }
-            } else { stopHover() }
+            pointerInside = hovering
+            if hovering { startHover() } else { stopHover() }
+        }
+        .onChange(of: isScrolling) { _, scrolling in
+            if scrolling { stopHover() }
+            else if pointerInside { startHover() }
         }
         .onDisappear { stopHover() }
         .task(id: "\(asset.id)-\(revision)") {
-            let key = ThumbnailMemoryCache.key(asset, revision: revision)
-            if let cached = ThumbnailMemoryCache.cache.object(forKey: key) {
-                image = cached
-                return
-            }
-            // Decode off the main thread — queued main-thread decodes were
-            // the half-second blank band after a reorder.
-            let url = repository.thumbnailURL(for: asset)
-            let loaded = await Task.detached(priority: .userInitiated) {
-                let image = NSImage(contentsOf: url)
-                let rep = image?.representations.first
-                let cost = max(1, rep?.pixelsWide ?? 0) * max(1, rep?.pixelsHigh ?? 0) * 4
-                return SendableImage(image: image, memoryCost: cost)
-            }.value
-            let memoryCost = loaded.memoryCost
-            if let loaded = loaded.image {
-                // Cache FIRST: a re-realized cell's task is cancelled mid-
-                // flight, and skipping the insert on cancellation left the
-                // next realization empty-handed — the vanish band.
-                ThumbnailMemoryCache.cache.setObject(loaded, forKey: key,
-                    cost: memoryCost)
-                guard !Task.isCancelled else { return }
-                image = loaded
-            }
+            let loaded = await ThumbnailLoader.shared.image(asset: asset, repository: repository, revision: revision)
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
     }
 }

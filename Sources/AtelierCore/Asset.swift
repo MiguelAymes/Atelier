@@ -19,12 +19,12 @@ public enum AssetKind: String, Codable, CaseIterable, Sendable {
 public struct Asset: Codable, Identifiable, Hashable, Sendable {
     public let id: UUID
     public var name: String
-    public let originalName: String
+    public var originalName: String
     public let storedName: String
-    public let kind: AssetKind
-    public let byteCount: Int64
-    public let width: Int?
-    public let height: Int?
+    public var kind: AssetKind
+    public var byteCount: Int64
+    public var width: Int?
+    public var height: Int?
     public let added: Date
     public var tags: [String]
     public var notes: String
@@ -32,7 +32,7 @@ public struct Asset: Codable, Identifiable, Hashable, Sendable {
     public var isFavorite: Bool
     public var isTrashed: Bool
     public var folderIDs: Set<UUID>
-    public let digest: String
+    public var digest: String
     public var descriptionText: String? = nil
     public var category: String? = nil
     public var colorHexes: [String]? = nil
@@ -42,6 +42,9 @@ public struct Asset: Codable, Identifiable, Hashable, Sendable {
     /// keeping a managed copy: fileURL resolves here, nothing was duplicated,
     /// and permanent deletion leaves the file untouched. nil = managed copy.
     public var originalPath: String? = nil
+    public var watchedSources: [WatchedAssetSource]? = nil
+    public var createdByWatch: Bool? = nil
+    public var sourceMissing: Bool? = nil
     public var sourcePageURL: String? = nil
     public var sourceImageURL: String? = nil
     public var creator: String? = nil
@@ -52,6 +55,8 @@ public struct Asset: Codable, Identifiable, Hashable, Sendable {
     public var reviewDecision: String? = nil
 
     public var fileExtension: String { (originalName as NSString).pathExtension.uppercased() }
+    /// Includes Illustrator entries imported as documents by earlier versions.
+    public var isVisualImage: Bool { kind == .image || fileExtension == "AI" }
     public var sizeLabel: String { ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file) }
 
     public func matches(_ query: String) -> Bool {

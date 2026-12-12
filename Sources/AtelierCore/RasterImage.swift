@@ -9,6 +9,9 @@ public struct RasterImage: @unchecked Sendable {
     /// Applies EXIF orientation while decoding. A nil limit preserves original
     /// pixel dimensions for the viewer's Actual Size mode.
     public static func load(_ url: URL, maxPixelSize: Int? = nil) -> RasterImage? {
+        if VectorImage.supports(url) {
+            return VectorImage.load(url, maxPixelSize: maxPixelSize).map { RasterImage(image: $0.image) }
+        }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 1

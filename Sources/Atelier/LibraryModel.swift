@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import ImageIO
 
 enum LibraryScope: Hashable {
-    case all, favorites, recent, untagged, trash, folder(UUID), tag(String), category(String)
+    case all, favorites, recent, untagged, trash, folder(UUID), watched(UUID), tag(String), category(String)
 }
 
 enum AssetSort: String, CaseIterable {
@@ -27,8 +27,50 @@ final class LibraryModel {
     let repository: LibraryRepository
     var assets: [Asset] = [] { didSet { assetRevision &+= 1 } }
     private var assetRevision = 0
+    @ObservationIgnored private var moodboardEligibilityCache: (revision: Int, ids: Set<UUID>)?
+
+    /// A single library pass, shared by every card menu until assets change.
+    var moodboardEligibleIDs: Set<UUID> {
+        let revision = assetRevision
+        if let cached = moodboardEligibilityCache, cached.revision == revision { return cached.ids }
+        let visual = assets.filter { !$0.isTrashed && $0.isVisualImage }
+        let stacks = Set(visual.compactMap(\.stackID))
+        let ids = Set(assets.lazy.filter { !$0.isTrashed && ($0.isVisualImage || $0.stackID.map { stacks.contains($0) } == true) }.map(\.id))
+        moodboardEligibilityCache = (revision, ids)
+        return ids
+    }
     @ObservationIgnored private var sidebarCountCache: (revision: Int, expires: Date, counts: [LibraryScope: Int])?
+    @ObservationIgnored private var tagListCache: (revision: Int, tags: [String])?
+    @ObservationIgnored private var visibleAssetCache: (key: BrowserFilterKey, expires: Date, assets: [Asset], counts: [AssetKind: Int])?
+    @ObservationIgnored private var browserAssetCache: (generation: Int, expanded: Set<UUID>, assets: [Asset])?
+    @ObservationIgnored private var visibleAssetGeneration = 0
+    private var customOrderRevision = 0
+
+    private struct BrowserFilterKey: Equatable {
+        let revision: Int
+        let scope: LibraryScope
+        let query: String
+        let kind: AssetKind?
+        let tags: Set<String>
+        let matchAll: Bool
+        let review: String?
+        let rating: Int
+        let color: String?
+        let accuracy: Int
+        let grayscale: Bool
+        let sort: AssetSort
+        let orderRevision: Int
+    }
     var folders: [AssetFolder] = []
+    var watchedFolders: [WatchedFolder] = []
+    var presentWatchedFolders = false
+    var isScanningFolders = false
+    var scanningFolderID: UUID?
+    var watchedProgress: [UUID: WatchedScanProgress] = [:]
+    var folderPauseRequests: [UUID: Bool] = [:]
+    var watchedFolderError: String?
+    @ObservationIgnored var folderWatchTask: Task<Void, Never>?
+    @ObservationIgnored var watchedScanTask: Task<Void, Never>?
     var scope: LibraryScope = .all
     var query = ""
     var kind: AssetKind?
@@ -46,7 +88,7 @@ final class LibraryModel {
     var colorAccuracy = ColorSearch.defaultAccuracy
     var colorFilterGrayscale = false
     var sort: AssetSort = .newest
-    var customOrder: [UUID] = []
+    var customOrder: [UUID] = [] { didSet { customOrderRevision &+= 1 } }
     private var orderSaveTask: Task<Void, Never>?
     var selectedIDs: Set<UUID> = []
     var thumbnailSize: Double = 190
@@ -130,11 +172,23 @@ final class LibraryModel {
     }
 
     var visibleAssets: [Asset] {
-        let result = assets.filter { asset in
-            matchesCurrentFilters(asset) && (kind == nil || asset.kind == kind)
+        // Read every input even on a cache hit so Observation still tracks
+        // filter changes. Selection, hover, and geometry are not inputs.
+        let key = BrowserFilterKey(revision: assetRevision, scope: scope, query: query, kind: kind,
+            tags: selectedTags, matchAll: tagMatchAll, review: reviewFilter, rating: minRating,
+            color: colorFilterHex, accuracy: colorAccuracy, grayscale: colorFilterGrayscale,
+            sort: sort, orderRevision: customOrderRevision)
+        let now = Date()
+        if let cached = visibleAssetCache, cached.key == key, now < cached.expires {
+            return cached.assets
         }
-        let positions = Dictionary(uniqueKeysWithValues: customOrder.enumerated().map { ($0.element, $0.offset) })
-        return result.sorted {
+        let filtered = assets.filter { matchesCurrentFilters($0) }
+        var counts: [AssetKind: Int] = [:]
+        for asset in filtered { counts[asset.kind, default: 0] += 1 }
+        let result = kind.map { kind in filtered.filter { $0.kind == kind } } ?? filtered
+        let positions = sort == .custom
+            ? Dictionary(uniqueKeysWithValues: customOrder.enumerated().map { ($0.element, $0.offset) }) : [:]
+        let sorted = result.sorted {
             switch sort {
             case .newest: return $0.added > $1.added
             case .oldest: return $0.added < $1.added
@@ -148,16 +202,36 @@ final class LibraryModel {
                 return $0.added == $1.added ? $0.id.uuidString < $1.id.uuidString : $0.added > $1.added
             }
         }
+        // A Recent result must also expire as assets age out, without an edit.
+        let expires = scope == .recent
+            ? assets.lazy.filter { !$0.isTrashed }.map { $0.added.addingTimeInterval(7 * 86400) }.filter { $0 > now }.min() ?? .distantFuture
+            : .distantFuture
+        visibleAssetCache = (key, expires, sorted, counts)
+        visibleAssetGeneration &+= 1
+        return sorted
     }
 
     /// Counts reflect the current collection, search, and color filter, but
     /// ignore the chosen file type so every tab stays informative.
     var kindCounts: [AssetKind: Int] {
-        var counts: [AssetKind: Int] = [:]
-        for asset in assets where matchesCurrentFilters(asset) {
-            counts[asset.kind, default: 0] += 1
+        _ = visibleAssets
+        return visibleAssetCache?.counts ?? [:]
+    }
+
+    var browserAssets: [Asset] {
+        let visible = visibleAssets
+        let expanded = expandedStacks
+        if let cached = browserAssetCache, cached.generation == visibleAssetGeneration, cached.expanded == expanded {
+            return cached.assets
         }
-        return counts
+        let grouped = Dictionary(grouping: visible.compactMap { asset in asset.stackID.map { ($0, asset) } }, by: { $0.0 })
+        let covers = grouped.mapValues { members in members.first(where: { $0.1.isStackCover == true })?.1.id ?? members[0].1.id }
+        let result = visible.filter { asset in
+            guard let stack = asset.stackID else { return true }
+            return expanded.contains(stack) || covers[stack] == asset.id
+        }
+        browserAssetCache = (visibleAssetGeneration, expanded, result)
+        return result
     }
 
     private func matchesCurrentFilters(_ asset: Asset) -> Bool {
@@ -169,6 +243,7 @@ final class LibraryModel {
         case .untagged: inScope = !asset.isTrashed && asset.tags.isEmpty
         case .trash: inScope = asset.isTrashed
         case .folder(let id): inScope = !asset.isTrashed && asset.folderIDs.contains(id)
+        case .watched(let id): inScope = !asset.isTrashed && (asset.watchedSources?.contains { $0.folderID == id } ?? false)
         case .tag(let tag): inScope = !asset.isTrashed && hasTag(asset, tag)
         case .category(let category): inScope = !asset.isTrashed && (asset.category ?? "Uncategorized") == category
         }
@@ -224,8 +299,8 @@ final class LibraryModel {
 
     /// Compiled color query, rebuilt only when the hex or accuracy changes;
     /// swatch Lab values are memoized in ColorMath.
-    private var colorQuery: ColorSearch.PreparedQuery?
-    private var colorQueryKey = ""
+    @ObservationIgnored private var colorQuery: ColorSearch.PreparedQuery?
+    @ObservationIgnored private var colorQueryKey = ""
 
     private func matchesColorFilter(_ asset: Asset) -> Bool {
         if colorFilterGrayscale { return ColorSearch.isGrayscale(hexes: asset.colorHexes) }
@@ -244,6 +319,8 @@ final class LibraryModel {
     }
     var activeAssets: [Asset] { assets.filter { !$0.isTrashed } }
     var tags: [String] {
+        let revision = assetRevision
+        if let cached = tagListCache, cached.revision == revision { return cached.tags }
         // Case-insensitive fold: variants of one tag share a sidebar row,
         // shown in the casing of the earliest asset that carried it.
         var seen = Set<String>()
@@ -251,7 +328,9 @@ final class LibraryModel {
         for tag in activeAssets.flatMap(\.tags) where seen.insert(Self.tagKey(tag)).inserted {
             folded.append(tag)
         }
-        return folded.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let sorted = folded.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        tagListCache = (revision, sorted)
+        return sorted
     }
     var categories: [String] {
         let configured = automationSettings.validCategories
@@ -269,6 +348,7 @@ final class LibraryModel {
         case .untagged: "Untagged"
         case .trash: "Trash"
         case .folder(let id): folders.first { $0.id == id }?.name ?? "Folder"
+        case .watched(let id): watchedFolders.first { $0.id == id }?.name ?? "Watched folder"
         case .tag(let tag): tag
         case .category(let category): category
         }
@@ -296,6 +376,7 @@ final class LibraryModel {
                 }
                 counts[.category(asset.category ?? "Uncategorized"), default: 0] += 1
                 for folder in asset.folderIDs { counts[.folder(folder), default: 0] += 1 }
+                for folder in Set((asset.watchedSources ?? []).map(\.folderID)) { counts[.watched(folder), default: 0] += 1 }
                 for tag in Set(asset.tags.map(Self.tagKey)) { counts[.tag(tag), default: 0] += 1 }
             }
             sidebarCountCache = (revision, expires, counts)
@@ -429,13 +510,14 @@ final class LibraryModel {
         } catch { errorMessage = error.localizedDescription }
         isLoading = false
         if !UserDefaults.standard.bool(forKey: "Atelier.tourCompleted") { presentTour = true }
+        await startWatchingFolders()
         backfillColors()
         backfillMediaThumbnails()
     }
 
     private func backfillMediaThumbnails() {
         let pending = assets.filter {
-            !$0.isTrashed && ($0.kind == .video || ["WEBP", "GIF", "PDF"].contains($0.fileExtension))
+            !$0.isTrashed && ($0.kind == .video || ["WEBP", "GIF", "PDF", "SVG", "AI"].contains($0.fileExtension))
         }
         guard !pending.isEmpty else { return }
         Task { [weak self] in
@@ -457,7 +539,7 @@ final class LibraryModel {
     private func backfillColors() {
         // PDFs participate too: their first-page thumbnail carries the palette.
         let pending = assets.filter {
-            ($0.kind == .image || $0.fileExtension == "PDF") && ($0.colorHexes ?? []).isEmpty
+            ($0.isVisualImage || $0.fileExtension == "PDF") && ($0.colorHexes ?? []).isEmpty
         }
         guard !pending.isEmpty else { return }
         Task { [weak self] in
@@ -753,7 +835,7 @@ final class LibraryModel {
     }
 
     func selectAllVisibleImages() {
-        selectedIDs = Set(visibleAssets.filter { $0.kind == .image }.map(\.id))
+        selectedIDs = Set(visibleAssets.filter { $0.isVisualImage }.map(\.id))
     }
 
     func deselectAll() { selectedIDs = [] }
@@ -777,7 +859,7 @@ final class LibraryModel {
         let wasTrashed = asset.isTrashed
         change(&asset)
         update(asset)
-        if wasTrashed && !asset.isTrashed && (asset.kind == .video || ["WEBP", "GIF"].contains(asset.fileExtension)) {
+        if wasTrashed && !asset.isTrashed && (asset.kind == .video || ["WEBP", "GIF", "SVG", "AI"].contains(asset.fileExtension)) {
             let restored = asset
             Task {
                 if await repository.repairThumbnail(for: restored) { thumbnailRevision += 1 }
@@ -915,9 +997,9 @@ final class LibraryModel {
             else if !NSWorkspace.shared.open(repository.fileURL(for: asset)) {
                 errorMessage = "No installed player could open this video format. The original file is still available through Export Original."
             }
-        } else if asset.kind == .image && ["GIF", "WEBP"].contains(asset.fileExtension) {
+        } else if asset.isVisualImage && ["GIF", "WEBP"].contains(asset.fileExtension) {
             previewAnimatedAsset = asset
-        } else if asset.kind == .image {
+        } else if asset.isVisualImage {
             previewImageAsset = asset
         } else { previewURL = repository.fileURL(for: asset) }
     }
@@ -927,7 +1009,7 @@ final class LibraryModel {
     func previewNeighbor(_ delta: Int) {
         guard let current = previewImageAsset ?? previewAnimatedAsset ?? previewVideoAsset else { return }
         let list = visibleAssets.filter { asset in
-            if current.kind == .image { return asset.kind == .image }
+            if current.isVisualImage { return asset.isVisualImage }
             return asset.kind == .video && ["MP4", "MOV", "M4V", "WEBM"].contains(asset.fileExtension)
         }
         guard let index = list.firstIndex(where: { $0.id == current.id }) else { return }
@@ -1102,6 +1184,9 @@ final class LibraryModel {
     }
 
     func prepareToQuit() async {
+        folderWatchTask?.cancel()
+        watchedScanTask?.cancel()
+        await watchedScanTask?.value
         cancelOrganization()
         await analysisTask?.value
         await finishSaving()

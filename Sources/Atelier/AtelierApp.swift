@@ -58,6 +58,7 @@ struct AtelierApp: App {
                     .disabled(model == nil || model?.isImporting == true)
                 Button("New Folder…") { model?.presentNewFolder = true }.keyboardShortcut("n", modifiers: [.command, .shift])
                     .disabled(model == nil)
+                Button("Watched Folders…") { model?.presentWatchedFolders = true }.disabled(model == nil)
                 Button("Quick Command…") { model?.presentCommandPalette = true }.keyboardShortcut("k", modifiers: .command)
                     .disabled(model == nil)
             }
@@ -79,7 +80,7 @@ struct AtelierApp: App {
                 Button("Select All Assets in This View") { model?.selectAllVisibleAssets() }
                     .keyboardShortcut("a", modifiers: [.command, .shift])
                 Button("Select All Images in This View") { model?.selectAllVisibleImages() }
-                    .disabled(model?.visibleAssets.contains(where: { $0.kind == .image }) != true)
+                    .disabled(model?.visibleAssets.contains(where: { $0.isVisualImage }) != true)
                 Button("Deselect All") { model?.deselectAll() }.disabled(model?.selectedIDs.isEmpty != false)
                 Button("Quick Look") { model?.preview() }.keyboardShortcut("y", modifiers: .command)
                     .disabled(model?.selectedAsset == nil)

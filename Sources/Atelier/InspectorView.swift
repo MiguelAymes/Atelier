@@ -143,6 +143,25 @@ struct AssetInspector: View {
                     .accessibilityAction { model.preview(asset) }
                 nameSection
 
+                if asset.sourceMissing == true {
+                    Label("Source file is missing. Your tags and notes are kept here.", systemImage: "exclamationmark.triangle")
+                        .font(.panelBody).foregroundStyle(.orange)
+                }
+                if let sources = asset.watchedSources, !sources.isEmpty {
+                    VStack(alignment: .leading, spacing: 7) {
+                        EyebrowLabel("WATCHED SOURCES")
+                        ForEach(sources, id: \.self) { source in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(model.watchedFolders.first { $0.id == source.folderID }?.name ?? "Watched folder")
+                                    .font(.panelBody)
+                                Text(source.path + (source.isMissing ? " · missing" : ""))
+                                    .font(.panelFootnote).foregroundStyle(source.isMissing ? .orange : palette.secondary)
+                                    .lineLimit(2).help(source.path)
+                            }
+                        }
+                    }
+                }
+
                 Divider()
 
                 // Filing: category, colors, description, tags, folders, rating.
@@ -182,7 +201,7 @@ struct AssetInspector: View {
             HStack {
                 EyebrowLabel("NAME")
                 Spacer()
-                if asset.kind == .image && !asset.isTrashed {
+                if asset.isVisualImage && !asset.isTrashed {
                     Button { requestNameSuggestion() } label: {
                         Label(isSuggestingName ? "Suggesting…" : "Suggest with AI", systemImage: "sparkles")
                             .font(.panelFootnote)

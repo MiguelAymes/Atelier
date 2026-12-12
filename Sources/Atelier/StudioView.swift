@@ -86,7 +86,7 @@ struct CompareWorkspace: View {
     @State private var right: UUID?
     @State private var zoom: CGFloat = 1
     @State private var pan = CGSize.zero
-    private var images: [Asset] { model.visibleAssets.filter { $0.kind == .image } }
+    private var images: [Asset] { model.visibleAssets.filter { $0.isVisualImage } }
     var body: some View {
         VStack(spacing: 12) {
             HStack {
@@ -177,7 +177,7 @@ struct CullingWorkspace: View {
         }.padding(18).focusable().focused($focused)
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
-        .onAppear { ids = model.visibleAssets.filter { $0.kind == .image }.map(\.id); focused = true }
+        .onAppear { ids = model.visibleAssets.filter { $0.isVisualImage }.map(\.id); focused = true }
     }
     private func step(_ delta: Int) { index = min(max(0, index + delta), max(0, ids.count - 1)); zoom = 1; pan = .zero }
     private func decide(_ decision: String?) {

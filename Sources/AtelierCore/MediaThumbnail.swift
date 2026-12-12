@@ -7,6 +7,11 @@ import UniformTypeIdentifiers
 /// Creates a still poster without changing the managed original.
 public enum MediaThumbnail {
     public static func image(source: URL, destination: URL, maxPixelSize: Int = 640) -> (Int?, Int?, [String]?) {
+        if VectorImage.supports(source) {
+            guard let preview = VectorImage.load(source, maxPixelSize: maxPixelSize),
+                  writePNG(preview.image, to: destination) else { return (nil, nil, nil) }
+            return (preview.width, preview.height, DominantColors.extract(from: preview.image))
+        }
         guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil) else { return (nil, nil, nil) }
         let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any]
         let width = properties?[kCGImagePropertyPixelWidth] as? Int

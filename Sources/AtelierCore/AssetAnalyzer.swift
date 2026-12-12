@@ -6,12 +6,14 @@ import AVFoundation
 
 public enum AnalysisError: LocalizedError {
     case unsupportedImage
+    case illustratorPreviewUnavailable
     case recognitionFailed(String)
     case localModelUnavailable(String)
     case invalidResponse(String)
     public var errorDescription: String? {
         switch self {
         case .unsupportedImage: "This format cannot be decoded for visual analysis on this Mac."
+        case .illustratorPreviewUnavailable: "This Illustrator file has no readable PDF preview. Save it in Illustrator with ‘Create PDF Compatible File’ enabled, then import it again."
         case .recognitionFailed(let message): "On-device recognition failed: \(message)"
         case .localModelUnavailable(let message): message
         case .invalidResponse(let detail):
@@ -29,7 +31,7 @@ public actor AssetAnalyzer {
     public func analyze(asset: Asset, fileURL: URL, settings: AutomationSettings, thumbnailURL: URL? = nil) async throws -> AssetAnalysis {
         try Task.checkCancellation()
         let categories = settings.validCategories
-        guard asset.kind == .image || asset.kind == .video else {
+        guard asset.isVisualImage || asset.kind == .video else {
             return AssetAnalysis(engine: "File properties", description: "\(asset.kind.label) reference in \(asset.fileExtension) format (\(asset.sizeLabel)).",
                 category: CategoryClassifier.category(labels: [], kind: asset.kind, categories: categories),
                 tags: [asset.kind.rawValue, asset.fileExtension.lowercased()])
@@ -51,13 +53,7 @@ public actor AssetAnalyzer {
                 image = try await generator.image(at: CMTime(seconds: capture, preferredTimescale: 600)).image
             }
         } else {
-            guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
-                  let decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 1536,
-                    kCGImageSourceCreateThumbnailWithTransform: true
-                  ] as CFDictionary) else { throw AnalysisError.unsupportedImage }
-            image = decoded
+            image = try Self.imageForAnalysis(at: fileURL)
         }
         try Task.checkCancellation()
 
@@ -121,5 +117,25 @@ public actor AssetAnalyzer {
         if asset.kind == .video { tags.append("video") }
         return AssetAnalysis(engine: "Apple Vision", description: description, category: category,
             tags: tags, recognizedText: text, warning: warnings.isEmpty ? nil : warnings.joined(separator: " "))
+    }
+
+    static func imageForAnalysis(at url: URL) throws -> CGImage {
+        guard let decoded = RasterImage.load(url, maxPixelSize: 1536) else {
+            if url.pathExtension.lowercased() == "ai" { throw AnalysisError.illustratorPreviewUnavailable }
+            throw AnalysisError.unsupportedImage
+        }
+        guard VectorImage.supports(url) else { return decoded.image }
+        // JPEG has no alpha. Composite vector artwork onto white so black
+        // strokes on a transparent SVG do not disappear into a black background.
+        let image = decoded.image
+        guard let context = CGContext(data: nil, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw AnalysisError.unsupportedImage }
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(rect)
+        context.draw(image, in: rect)
+        guard let flattened = context.makeImage() else { throw AnalysisError.unsupportedImage }
+        return flattened
     }
 }

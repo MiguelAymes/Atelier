@@ -6,8 +6,8 @@
     <key>CFBundleDisplayName</key><string>Atelier</string>
     <key>CFBundleExecutable</key><string>Atelier</string>
     <key>CFBundleIdentifier</key><string>app.atelier.reference</string>
-    <key>CFBundleVersion</key><string>7</string>
-    <key>CFBundleShortVersionString</key><string>0.3.1</string>
+    <key>CFBundleVersion</key><string>13</string>
+    <key>CFBundleShortVersionString</key><string>0.4.2</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleIconFile</key><string>AtelierIcon.icns</string>

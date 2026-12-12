@@ -8,6 +8,14 @@ public actor LibraryRepository {
     private let database: Database
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+    var watchState: WatchedLibraryState?
+    var watchPending: [String: WatchedFingerprint] = [:]
+    var watchAccess: [UUID: WatchedFolderAccess] = [:]
+    var watchScanning = false
+    var watchScanCursor = 0
+    var watchPersistedAt = Date.distantPast
+    var watchProgress: [UUID: WatchedScanProgress] = [:]
+    var watchOutcomes: [UUID: [String: WatchedFileOutcome]] = [:]
 
     public init(root: URL) throws {
         self.root = root
@@ -18,8 +26,24 @@ public actor LibraryRepository {
     }
 
     public nonisolated func fileURL(for asset: Asset) -> URL {
-        if let path = asset.originalPath { return URL(fileURLWithPath: path) }
-        return root.appendingPathComponent("Originals").appendingPathComponent(asset.storedName)
+        if let path = asset.originalPath {
+            if asset.sourceMissing == true {
+                // The path can now contain a different, deduplicated version.
+                // Never export or preview those bytes under an old asset ID.
+                return root.appendingPathComponent("UnavailableSources").appendingPathComponent(asset.storedName)
+            }
+            if FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
+            if let source = asset.watchedSources?.first(where: { !$0.isMissing && FileManager.default.fileExists(atPath: $0.path) }) {
+                return URL(fileURLWithPath: source.path)
+            }
+            return URL(fileURLWithPath: path)
+        }
+        let managed = root.appendingPathComponent("Originals").appendingPathComponent(asset.storedName)
+        if !FileManager.default.fileExists(atPath: managed.path),
+           let source = asset.watchedSources?.first(where: { !$0.isMissing && FileManager.default.fileExists(atPath: $0.path) }) {
+            return URL(fileURLWithPath: source.path)
+        }
+        return managed
     }
 
     public nonisolated func thumbnailURL(for asset: Asset) -> URL {
@@ -131,7 +155,8 @@ public actor LibraryRepository {
             }
             // Managed copy: move it to the macOS Trash rather than erase, so
             // a mistaken purge is recoverable from Finder.
-            try? FileManager.default.trashItem(at: fileURL(for: asset), resultingItemURL: nil)
+            let managed = root.appendingPathComponent("Originals").appendingPathComponent(asset.storedName)
+            try? FileManager.default.trashItem(at: managed, resultingItemURL: nil)
         }
     }
 
@@ -177,18 +202,8 @@ public actor LibraryRepository {
         let storedName = id.uuidString + (ext.isEmpty ? "" : "." + ext)
         let destination = root.appendingPathComponent("Originals").appendingPathComponent(storedName)
         let thumbnail = root.appendingPathComponent("Thumbnails").appendingPathComponent(id.uuidString + ".png")
-        let type = UTType(filenameExtension: ext)
+        let kind = assetKind(for: source)
         let suffix = ext.lowercased()
-        let kind: AssetKind
-        // Common formats remain usable when Launch Services is unavailable (for example in a test runner).
-        if ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "tiff", "tif", "bmp", "ico", "svg", "psd", "exr", "dng", "cr2", "cr3", "nef", "arw"].contains(suffix)
-            || type?.conforms(to: .image) == true { kind = .image }
-        else if ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpeg", "mpg"].contains(suffix)
-            || type?.conforms(to: .movie) == true { kind = .video }
-        else if ["mp3", "wav", "aif", "aiff", "m4a", "aac", "flac", "ogg", "opus"].contains(suffix)
-            || type?.conforms(to: .audio) == true { kind = .audio }
-        else if ["ttf", "otf", "woff", "woff2", "ttc"].contains(suffix) { kind = .font }
-        else { kind = .document }
 
         do {
             var stored: URL? = nil
@@ -217,6 +232,7 @@ public actor LibraryRepository {
                 tags: [], notes: "", rating: 0, isFavorite: false, isTrashed: false,
                 folderIDs: folderID.map { [$0] } ?? [], digest: digest, colorHexes: colorHexes,
                 originalPath: reference ? source.path : nil)
+            if reference, try hash(source) != digest { throw LibraryError.invalidFile(source.lastPathComponent) }
             try database.execute("INSERT INTO assets (id, digest, added, payload) VALUES (?, ?, ?, ?)",
                 values: [id.uuidString, digest, String(asset.added.timeIntervalSince1970), try payload(asset)])
             return .imported(asset)
@@ -227,12 +243,28 @@ public actor LibraryRepository {
         }
     }
 
+    private func assetKind(for source: URL) -> AssetKind {
+        let type = UTType(filenameExtension: source.pathExtension)
+        let suffix = source.pathExtension.lowercased()
+        let kind: AssetKind
+        // Common formats remain usable when Launch Services is unavailable (for example in a test runner).
+        if ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "tiff", "tif", "bmp", "ico", "svg", "ai", "psd", "exr", "dng", "cr2", "cr3", "nef", "arw"].contains(suffix)
+            || type?.conforms(to: .image) == true { kind = .image }
+        else if ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpeg", "mpg"].contains(suffix)
+            || type?.conforms(to: .movie) == true { kind = .video }
+        else if ["mp3", "wav", "aif", "aiff", "m4a", "aac", "flac", "ogg", "opus"].contains(suffix)
+            || type?.conforms(to: .audio) == true { kind = .audio }
+        else if ["ttf", "otf", "woff", "woff2", "ttc"].contains(suffix) { kind = .font }
+        else { kind = .document }
+        return kind
+    }
+
     public func repairThumbnail(for asset: Asset) -> Bool {
         let thumbnail = thumbnailURL(for: asset)
         guard !FileManager.default.fileExists(atPath: thumbnail.path) else { return false }
         let source = fileURL(for: asset)
         if asset.kind == .video { _ = MediaThumbnail.video(source: source, destination: thumbnail) }
-        else if asset.kind == .image { _ = MediaThumbnail.image(source: source, destination: thumbnail) }
+        else if asset.isVisualImage { _ = MediaThumbnail.image(source: source, destination: thumbnail) }
         else if (asset.originalName as NSString).pathExtension.lowercased() == "pdf" { _ = MediaThumbnail.pdf(source: source, destination: thumbnail) }
         ThumbnailCache.compactPNG(at: thumbnail)
         return FileManager.default.fileExists(atPath: thumbnailURL(for: asset).path)
@@ -243,11 +275,80 @@ public actor LibraryRepository {
             throw LibraryError.missingAsset
         }
         var asset = asset
+        // A queued inspector save may predate a folder scan. User edits must
+        // not overwrite newer source bookkeeping or refreshed file metadata.
+        if let current = try watchedAsset(id: asset.id), current.watchedSources != nil || asset.watchedSources != nil || current.sourceMissing != nil || current.createdByWatch == true {
+            asset.copyWatchedFileFields(from: current)
+        }
         asset.rating = min(5, max(0, asset.rating))
         asset.tags = Array(Set(asset.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted {
             $0.localizedStandardCompare($1) == .orderedAscending
         }
-        try database.execute("UPDATE assets SET payload = ? WHERE id = ?", values: [try payload(asset), asset.id.uuidString])
+        try writeWatchedAsset(asset)
+    }
+
+    func watchedAsset(id: UUID) throws -> Asset? {
+        guard let row = try database.rows("SELECT payload FROM assets WHERE id = ?", values: [id.uuidString]).first else { return nil }
+        return try decoder.decode(Asset.self, from: Data(row[0].utf8))
+    }
+
+    func writeWatchedAsset(_ asset: Asset) throws {
+        try database.execute("UPDATE assets SET digest = ?, payload = ? WHERE id = ?",
+            values: [asset.digest, try payload(asset), asset.id.uuidString])
+    }
+
+    /// Keep a unique referenced file's identity and annotations when its bytes
+    /// change. Shared duplicates split into a new entry instead of changing
+    /// the other source locations' content.
+    func importWatchedFile(_ source: URL, previousID: UUID?, previousPath: String?) throws -> (Asset, Bool, Bool) {
+        let digest = try hash(source)
+        if let row = try database.rows("SELECT payload FROM assets WHERE digest = ?", values: [digest]).first {
+            return (try decoder.decode(Asset.self, from: Data(row[0].utf8)), false, false)
+        }
+        let previous = try previousID.flatMap { try watchedAsset(id: $0) }
+        let otherSources = previous?.watchedSources?.contains {
+            $0.path != previousPath && $0.path != source.path
+        } ?? false
+        if var asset = previous, asset.originalPath != nil, !otherSources {
+            let thumbnail = root.appendingPathComponent("Thumbnails").appendingPathComponent(UUID().uuidString + ".png")
+            defer { try? FileManager.default.removeItem(at: thumbnail) }
+            var width: Int?, height: Int?, colors: [String]?
+            asset.kind = assetKind(for: source)
+            if asset.kind == .image { (width, height, colors) = MediaThumbnail.image(source: source, destination: thumbnail) }
+            else if asset.kind == .video { (width, height) = MediaThumbnail.video(source: source, destination: thumbnail) }
+            else if source.pathExtension.lowercased() == "pdf" { (width, height, colors) = MediaThumbnail.pdf(source: source, destination: thumbnail) }
+            guard try hash(source) == digest else { throw LibraryError.invalidFile(source.lastPathComponent) }
+            asset.originalPath = source.path; asset.originalName = source.lastPathComponent
+            asset.digest = digest
+            asset.byteCount = Int64(try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+            asset.width = width; asset.height = height; asset.colorHexes = colors
+            ThumbnailCache.remove(in: root, id: asset.id)
+            if FileManager.default.fileExists(atPath: thumbnail.path) {
+                try FileManager.default.moveItem(at: thumbnail, to: root.appendingPathComponent("Thumbnails/\(asset.id.uuidString).png"))
+            }
+            try writeWatchedAsset(asset)
+            return (asset, false, true)
+        }
+        let outcome = try importFile(source, reference: true)
+        var asset: Asset
+        let inserted: Bool
+        switch outcome {
+        case .imported(let value): asset = value; inserted = true
+        case .duplicate(let value), .repaired(let value): asset = value; inserted = false
+        }
+        if inserted {
+            asset.createdByWatch = true
+            if let previous {
+                asset.name = previous.name; asset.tags = previous.tags; asset.notes = previous.notes
+                asset.rating = previous.rating; asset.isFavorite = previous.isFavorite
+                asset.category = previous.category; asset.descriptionText = previous.descriptionText
+                asset.folderIDs = previous.folderIDs; asset.reviewDecision = previous.reviewDecision
+                asset.sourcePageURL = previous.sourcePageURL; asset.sourceImageURL = previous.sourceImageURL
+                asset.creator = previous.creator; asset.usageNotes = previous.usageNotes
+            }
+            try writeWatchedAsset(asset)
+        }
+        return (asset, inserted, false)
     }
 
     public func export(_ asset: Asset, to destination: URL) throws {
@@ -263,7 +364,10 @@ public actor LibraryRepository {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty { hasher.update(data: data) }
+        while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty {
+            try Task.checkCancellation()
+            hasher.update(data: data)
+        }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

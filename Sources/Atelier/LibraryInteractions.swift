@@ -2,6 +2,17 @@ import Foundation
 import AppKit
 import UniformTypeIdentifiers
 import AtelierCore
+import SwiftUI
+
+/// Interaction geometry is read on demand by gestures and keyboard actions.
+/// It must not publish a window update for every card on every scroll tick.
+@MainActor final class CardFrameStore {
+    var frames: [UUID: CGRect] = [:]
+
+    var binding: Binding<[UUID: CGRect]> {
+        Binding(get: { self.frames }, set: { self.frames = $0 })
+    }
+}
 
 struct LibraryUndoAction: Identifiable {
     let id = UUID()

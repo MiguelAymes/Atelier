@@ -75,7 +75,9 @@ struct ImageViewerView: View {
             let original = await Task.detached(priority: .userInitiated) { RasterImage.load(originalURL) }.value
             guard !Task.isCancelled else { return }
             if let original { image = NSImage(cgImage: original.image, size: .zero) }
-            else { loadWarning = image == nil ? "The original and preview could not be opened." : "Original unavailable — showing a thumbnail preview." }
+            else if originalURL.pathExtension.lowercased() == "ai", image == nil {
+                loadWarning = "Save this file in Illustrator with ‘Create PDF Compatible File’ enabled, then import it again."
+            } else { loadWarning = image == nil ? "The original and preview could not be opened." : "Original unavailable — showing a thumbnail preview." }
         }
         .dragToDismiss(onClose)
     }
