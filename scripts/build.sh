@@ -15,6 +15,7 @@ cp "$PROJECT_DIR/scripts/Info.plist" "$APP_DIR/Contents/Info.plist"
 
 swift "$PROJECT_DIR/scripts/make-icon.swift" "$PROJECT_DIR/dist"
 cp "$PROJECT_DIR/dist/AppIcon.icns" "$APP_DIR/Contents/Resources/AtelierIcon.icns"
+cp "$PROJECT_DIR/Resources/AtelierTitleIcon.png" "$APP_DIR/Contents/Resources/AtelierTitleIcon.png"
 # Remove the obsolete generated resource so it cannot be selected by stale metadata.
 rm -f "$APP_DIR/Contents/Resources/AppIcon.icns"
 touch "$APP_DIR"

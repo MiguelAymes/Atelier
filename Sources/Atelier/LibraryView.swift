@@ -562,9 +562,9 @@ struct LibraryView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 11) {
-                Image(nsImage: Bundle.main.url(forResource: "AtelierIcon", withExtension: "icns")
+                Image(nsImage: Bundle.main.url(forResource: "AtelierTitleIcon", withExtension: "png")
                     .flatMap(NSImage.init(contentsOf:)) ?? NSImage())
-                    .resizable().interpolation(.high).frame(width: 34, height: 34)
+                    .resizable().interpolation(.high).frame(width: 46, height: 46)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Atelier").font(.system(size: 24, weight: .medium, design: .serif)).tracking(-0.8)
