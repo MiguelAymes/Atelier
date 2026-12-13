@@ -1,6 +1,6 @@
 # Atelier
 
-[Download Atelier v0.5.1](https://github.com/MiguelAymes/Atelier/releases/tag/v0.5.1) — Apple silicon, macOS 15 or later. Includes watched folders and scrolling/thumbnail performance fixes.
+[Download Atelier v0.5.2](https://github.com/MiguelAymes/Atelier/releases/tag/v0.5.2) — Apple silicon, macOS 15 or later. Includes the new app icon, dock sizing fix, and refreshed user guide.
 
 [Open the plain-language user guide](docs/Atelier-User-Guide.html) — four step-by-step workflows, practical examples, expandable feature explanations, search, shortcuts, troubleshooting, and a print layout in one offline HTML file.
 

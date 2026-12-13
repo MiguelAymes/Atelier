@@ -2,17 +2,29 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Atelier</string>
-    <key>CFBundleDisplayName</key><string>Atelier</string>
-    <key>CFBundleExecutable</key><string>Atelier</string>
-    <key>CFBundleIdentifier</key><string>app.atelier.reference</string>
-    <key>CFBundleVersion</key><string>14</string>
-    <key>CFBundleShortVersionString</key><string>0.5.1</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleIconFile</key><string>AtelierIcon.icns</string>
-    <key>LSMinimumSystemVersion</key><string>15.0</string>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>CFBundleDisplayName</key>
+	<string>Atelier</string>
+	<key>CFBundleExecutable</key>
+	<string>Atelier</string>
+	<key>CFBundleIconFile</key>
+	<string>AtelierIcon.icns</string>
+	<key>CFBundleIdentifier</key>
+	<string>app.atelier.reference</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Atelier</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.5.2</string>
+	<key>CFBundleVersion</key>
+	<string>15</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
 </dict>
 </plist>
