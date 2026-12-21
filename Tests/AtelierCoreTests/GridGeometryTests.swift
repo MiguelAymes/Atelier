@@ -61,3 +61,22 @@ private let grid: [UUID: CGRect] = [
     #expect(base.union(GridGeometry.selection(in: rect, frames: grid)) == [id(1), id(2), id(3), id(6)])
     #expect(GridGeometry.selection(in: rect, frames: grid) == [id(1), id(2), id(3)])
 }
+
+@Test func marqueeKeepsRowsAfterLazyGridReleasesTheirFrames() {
+    var drag = GridMarquee(start: CGPoint(x: 195, y: 170), scrollOffset: 0)
+    let earlyFrame = CGRect(x: 0, y: 200, width: 180, height: 170)
+    let lateFrame = CGRect(x: 0, y: 600, width: 180, height: 170)
+
+    let first = drag.rect(at: CGPoint(x: 10, y: 350), scrollOffset: 0)
+    #expect(drag.selection(in: first, realizedFrames: [id(1): earlyFrame]) == [id(1)])
+
+    // After scrolling, only the newly realized card reports a frame. A pointer
+    // update and release at the same offset must still include the earlier card.
+    let afterScroll = drag.rect(at: CGPoint(x: 10, y: 160), scrollOffset: 500)
+    let visible = [id(2): lateFrame]
+    #expect(drag.selection(in: afterScroll, realizedFrames: visible) == [id(1), id(2)])
+    #expect(drag.selection(in: afterScroll, realizedFrames: visible) == [id(1), id(2)])
+
+    let reversed = drag.rect(at: CGPoint(x: 10, y: 320), scrollOffset: 0)
+    #expect(drag.selection(in: reversed, realizedFrames: [id(1): earlyFrame]) == [id(1)])
+}

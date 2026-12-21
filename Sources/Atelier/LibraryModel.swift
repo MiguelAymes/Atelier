@@ -111,7 +111,12 @@ final class LibraryModel {
     var previewAnimatedAsset: Asset?
     var previewImageAsset: Asset?
     var presentNewFolder = false
-    var presentAutomationSettings = false
+    var settingsSection: AtelierSettingsSection?
+
+    func openSettings(_ section: AtelierSettingsSection = .importStorage) {
+        guard !isOrganizing, settingsSection == nil else { return }
+        settingsSection = section
+    }
     var presentCommandPalette = false
     var presentTour = false
     var libraryUndoActions: [LibraryUndoAction] = []
@@ -1047,14 +1052,17 @@ final class LibraryModel {
     }
 
     func saveSettings(_ settings: AutomationSettings) async {
-        do {
-            var settings = settings
-            settings.categories = settings.validCategories
-            try await repository.saveAutomationSettings(settings)
-            automationSettings = settings
-            appearance = settings
-            automationSuspended = false
-        } catch { errorMessage = error.localizedDescription }
+        do { try await commitSettings(settings) }
+        catch { errorMessage = error.localizedDescription }
+    }
+
+    func commitSettings(_ settings: AutomationSettings) async throws {
+        var settings = settings
+        settings.categories = settings.validCategories
+        try await repository.saveAutomationSettings(settings)
+        automationSettings = settings
+        appearance = settings
+        automationSuspended = false
     }
 
     func suggestName(for asset: Asset) async throws -> String {

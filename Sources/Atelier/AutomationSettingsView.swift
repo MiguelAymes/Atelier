@@ -30,9 +30,47 @@ private struct CategoryReorderDelegate: DropDelegate {
     func performDrop(info: DropInfo) -> Bool { true }
 }
 
+enum AtelierSettingsSection: String, CaseIterable, Identifiable {
+    case importStorage, watchedFolders, organization, categories, appearance
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .importStorage: "Import & storage"
+        case .watchedFolders: "Watched folders"
+        case .organization: "AI & organization"
+        case .categories: "Categories"
+        case .appearance: "Appearance"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .importStorage: "Choose how Atelier stores and organizes new imports."
+        case .watchedFolders: "Keep folders connected and bring in new files automatically."
+        case .organization: "Choose a provider and write instructions for labels, descriptions, and names."
+        case .categories: "Create, rename, and reorder the categories in your library."
+        case .appearance: "Preview your theme and colors before saving."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .importStorage: "tray.and.arrow.down"
+        case .watchedFolders: "folder.badge.gearshape"
+        case .organization: "sparkles"
+        case .categories: "square.stack"
+        case .appearance: "paintpalette"
+        }
+    }
+}
+
 struct AutomationSettingsView: View {
     let model: LibraryModel
     @Environment(\.dismiss) private var dismiss
+    @State private var section: AtelierSettingsSection
+    @State private var saveError: String?
     @State private var draft: AutomationSettings
     @State private var categoryRows: [CategoryRow]
     @State private var newCategory = ""
@@ -51,8 +89,9 @@ struct AutomationSettingsView: View {
     @State private var savedAppearance = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(model: LibraryModel) {
+    init(model: LibraryModel, initialSection: AtelierSettingsSection = .importStorage) {
         self.model = model
+        _section = State(initialValue: initialSection)
         _draft = State(initialValue: model.automationSettings)
         _categoryRows = State(initialValue: model.automationSettings.validCategories.map { CategoryRow(name: $0, original: $0) })
         _initialAppearance = State(initialValue: model.appearance)
@@ -72,195 +111,56 @@ struct AutomationSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("Automatic organization").font(.system(size: 27, design: .serif))
-                    Text(draft.engine.usesRemoteProcessing ? "Choose an account or API provider for visual organization." : "Labels, descriptions, and categories. All on this Mac.")
-                        .font(.system(size: 12)).foregroundStyle(palette.secondary)
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
+                navigation
+                Divider()
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .top, spacing: 18) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text(section.title).font(.system(size: 28, weight: .medium, design: .serif))
+                                .accessibilityAddTraits(.isHeader)
+                            Text(section.detail).font(.system(size: 12))
+                                .foregroundStyle(palette.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: section.symbol)
+                            .font(.system(size: 23, weight: .light)).foregroundStyle(palette.accent)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 26).padding(.top, 25).padding(.bottom, 18)
+                    Rectangle().fill(palette.line).frame(height: 1).padding(.horizontal, 26)
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 15) {
+                            switch section {
+                            case .importStorage: importControls
+                            case .watchedFolders: WatchedFoldersView(model: model, embedded: true)
+                            case .organization: organizationControls
+                            case .categories: categoryControls
+                            case .appearance: appearanceControls
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 26).padding(.vertical, 20)
+                    }
+                    .defaultScrollAnchor(.top)
+                    .id(section)
                 }
-                Spacer()
-                Image(systemName: "sparkles").font(.system(size: 25, weight: .light)).foregroundStyle(palette.accent)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            .frame(height: 474)
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        EyebrowLabel("IMPORT & STORAGE")
-                        Toggle("Automatically organize new imports", isOn: $draft.automaticOnImport)
-                        Toggle("Copy imported files into the library", isOn: Binding(
-                            get: { draft.copyImports ?? false },
-                            set: { draft.copyImports = $0 }
-                        ))
-                        Text("Off: imports reference the files where they are — nothing is duplicated, and deleting an asset never touches the original. On: files are copied into the library folder, so it stays self-contained.")
-                            .font(.panelFootnote).foregroundStyle(palette.secondary).fixedSize(horizontal: false, vertical: true)
-                        ThumbnailStorageView(model: model)
-                    }
-                    Divider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        EyebrowLabel("AI PROVIDER")
-                        Picker("AI provider", selection: $draft.engine) {
-                            ForEach(AnalysisEngine.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        if draft.engine == .chatGPT { chatGPTControls }
-                        else if draft.engine.usesAPIKey { apiControls }
-                        else if draft.engine == .ollama { ollamaControls }
-                        else {
-                            Text("Apple Vision detects subjects and readable text. Descriptions are factual recognition summaries; custom instructions require a language model.")
-                                .font(.panelBody).foregroundStyle(palette.secondary).lineSpacing(3)
-                        }
-                        if !connectionStatus.isEmpty { Text(connectionStatus).font(.panelBody).foregroundStyle(palette.secondary).textSelection(.enabled) }
-                    }
-                    Divider()
-                    VStack(alignment: .leading, spacing: 18) {
-                        if draft.engine != .appleVision {
-                            VStack(alignment: .leading, spacing: 8) {
-                                EyebrowLabel("ORGANIZATION INSTRUCTIONS")
-                                TextEditor(text: $draft.customInstructions)
-                                    .font(.system(size: 12))
-                                    .scrollContentBackground(.hidden)
-                                    .frame(height: 100)
-                                    .inspectorField(fill: palette.sidebar)
-                                    .overlay(alignment: .topLeading) {
-                                        if draft.customInstructions.isEmpty {
-                                            Text("What should the model focus on?")
-                                                .font(.system(size: 12)).foregroundStyle(palette.secondary)
-                                                .padding(.horizontal, 13).padding(.vertical, 11)
-                                                .allowsHitTesting(false)
-                                        }
-                                    }
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            EyebrowLabel("IMAGE NAMING INSTRUCTIONS")
-                            TextEditor(text: Binding(
-                                get: { draft.namingInstructions ?? "" },
-                                set: { draft.namingInstructions = $0 }
-                            ))
-                            .font(.system(size: 12))
-                            .scrollContentBackground(.hidden)
-                            .frame(height: 70)
-                            .inspectorField(fill: palette.sidebar)
-                            .overlay(alignment: .topLeading) {
-                                if (draft.namingInstructions ?? "").isEmpty {
-                                    Text("For example: Use 2–6 words, emphasizing the subject and style.")
-                                        .font(.system(size: 12)).foregroundStyle(palette.secondary)
-                                        .padding(.horizontal, 13).padding(.vertical, 11)
-                                        .allowsHitTesting(false)
-                                }
-                            }
-                            Text(draft.engine == .appleVision
-                                 ? "Built-in recognition suggests names from detected subjects. Naming instructions require a language model."
-                                 : "Used when you click Suggest with AI in an image’s inspector. The original filename stays the same.")
-                                .font(.panelFootnote).foregroundStyle(palette.secondary)
-                        }
-                    }
-                    Divider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        EyebrowLabel("APPEARANCE")
-                        Picker("Color theme", selection: Binding(get: { draft.colorSchemeName ?? "system" }, set: { draft.colorSchemeName = $0 })) {
-                            Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
-                        }.pickerStyle(.segmented)
-                        colorRow(
-                            title: "Background",
-                            description: "Main window background. Panels and selection derive matching shades.",
-                            defaultHex: draft.colorSchemeName == "light" ? "#F9F8F4" : "#202220",
-                            selection: $draft.backgroundHex
-                        )
-                        colorRow(
-                            title: "Accent",
-                            description: "Buttons, links, favorites, and selection highlights.",
-                            defaultHex: "#4C634D",
-                            selection: $draft.accentHex
-                        )
-                        colorRow(
-                            title: "Text",
-                            description: "Primary text color. A choice that would be unreadable on the theme background falls back to the theme ink.",
-                            defaultHex: "#2B302B",
-                            selection: $draft.textHex
-                        )
-                    }
-                    Divider()
-                    VStack(alignment: .leading, spacing: 8) {
-                        EyebrowLabel("CATEGORIES · RENAME, DRAG, DELETE")
-                        ForEach($categoryRows) { $row in
-                            HStack(spacing: 8) {
-                                Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
-                                TextField("Category name", text: $row.name)
-                                    .textFieldStyle(.plain)
-                                    .onSubmit { commitRename($row) }
-                                Button { requestDelete(row) } label: {
-                                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                                }
-                                .buttonStyle(PressScale()).foregroundStyle(palette.secondary)
-                                .frame(width: 20, height: 20).contentShape(Rectangle())
-                                .help("Delete category")
-                                .accessibilityLabel("Delete category \(row.name)")
-                            }
-                            .padding(7).background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
-                            .onDrag { NSItemProvider(object: row.id.uuidString as NSString) }
-                            .onDrop(of: [.text], delegate: CategoryReorderDelegate(itemID: row.id, rows: $categoryRows))
-                        }
-                        HStack {
-                            TextField("Add a category", text: $newCategory)
-                                .textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
-                            Button("Add") {
-                                let value = newCategory.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !value.isEmpty else { return }
-                                if categoryRows.contains(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(value) == .orderedSame }) {
-                                    categoryNotice = "A category named “\(value)” already exists."
-                                } else {
-                                    categoryRows.append(CategoryRow(name: value, original: nil)); newCategory = ""; categoryNotice = ""
-                                }
-                            }
-                        }
-                        if !categoryNotice.isEmpty {
-                            Text(categoryNotice).font(.panelFootnote).foregroundStyle(.red)
-                        }
-                        Text("The model chooses from these categories. Rename inline, drag to reorder, or delete. Saving moves assets from deleted categories to Uncategorized; renames carry their assets over.")
-                            .font(.panelFootnote).foregroundStyle(palette.secondary)
-                    }
-                    .alert("Delete category?", isPresented: Binding(
-                        get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
-                    )) {
-                        Button("Delete", role: .destructive) {
-                            if let pendingDeletion { categoryRows.removeAll { $0.id == pendingDeletion.id } }
-                            pendingDeletion = nil
-                        }
-                        Button("Cancel", role: .cancel) { pendingDeletion = nil }
-                    } message: {
-                        let name = pendingDeletion.map { $0.original ?? $0.name } ?? ""
-                        Text("“\(name)” is used by \(assetCount(for: name)) \(assetCount(for: name) == 1 ? "asset" : "assets"). Saving will move \(assetCount(for: name) == 1 ? "it" : "them") to Uncategorized.")
-                    }
-                    Text("Existing notes and hand-written descriptions are preserved. Organizing existing assets starts from the Organize menu.")
-                        .font(.panelFootnote).foregroundStyle(palette.secondary)
-                }.padding(.trailing, 4)
-            }.frame(maxHeight: 600)
-            Divider()
-            HStack {
-                Button("Restore default categories") {
-                    let existing = Set(categoryRows.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
-                    for name in AutomationSettings.defaultCategories where !existing.contains(name.lowercased()) {
-                        categoryRows.append(CategoryRow(name: name, original: name))
-                    }
-                    categoryNotice = ""
-                }
-                    .buttonStyle(.link).font(.panelBody)
-                Spacer()
-                Button("Cancel", role: .cancel) {
-                    login.cancel()
-                    if let initialAppearance { model.previewAppearance(initialAppearance) }
-                    dismiss()
-                }
-                Button(saving ? "Saving…" : "Save settings") { save() }
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(saving || checking || login.isSigningIn)
-            }
+            footer
         }
-        .padding(28).frame(width: 640)
+        .frame(width: 830)
         .background(palette.canvas).foregroundStyle(palette.ink).tint(palette.accent)
+        .environment(\.palette, palette)
+        .buttonStyle(WatchButtonStyle())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: palette)
         .preferredColorScheme(model.effectiveColorScheme)
         .disabled(model.isOrganizing)
+        .interactiveDismissDisabled(saving)
         .task { await refreshAccounts(); refreshKeyStatus() }
         .onDisappear {
             login.cancel(); apiKey = ""
@@ -280,6 +180,240 @@ struct AutomationSettingsView: View {
             Task { await refreshAccounts(); if account.hasPlanAccess { await fetchChatGPTModels() } }
         }
         .onChange(of: connection.wrappedValue.baseURL) { _, _ in apiKey = ""; refreshKeyStatus(); remoteModels = []; connectionStatus = "" }
+    }
+
+    private var navigation: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Settings")
+                .font(.system(size: 20, weight: .medium, design: .serif))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 10).padding(.bottom, 16)
+
+            ForEach(AtelierSettingsSection.allCases) { item in
+                Button {
+                    section = item
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: item.symbol).frame(width: 17)
+                            .foregroundStyle(item == section ? palette.accent : palette.secondary)
+                        Text(item.title).font(.system(size: 13, weight: item == section ? .medium : .regular))
+                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10).frame(height: 35)
+                    .contentShape(Rectangle())
+                    .background(item == section ? palette.selected : .clear,
+                                in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField))
+                }
+                .buttonStyle(.plain)
+                .modifier(HoverWash())
+                .accessibilityAddTraits(item == section ? .isSelected : [])
+                .accessibilityIdentifier("settings.section.\(item.rawValue)")
+            }
+        }
+        .padding(.horizontal, 13).padding(.top, 25)
+        .frame(width: 186, height: 474, alignment: .topLeading)
+        .background(palette.sidebar)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: section)
+    }
+
+    private var footer: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.circle")
+                    .font(.panelBody).foregroundStyle(.orange).textSelection(.enabled)
+            }
+            Spacer(minLength: 0)
+            Button("Cancel", role: .cancel) {
+                login.cancel()
+                if let initialAppearance { model.previewAppearance(initialAppearance) }
+                dismiss()
+            }
+            .disabled(saving)
+            Button { save() } label: {
+                OperationButtonLabel(title: saving ? "Saving…" : "Save settings",
+                                     symbol: "checkmark", state: saving ? .working : .idle)
+            }
+            .buttonStyle(WatchButtonStyle(primary: true))
+            .keyboardShortcut(.defaultAction)
+            .disabled(saving || checking || login.isSigningIn)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .background(palette.sidebar)
+    }
+
+    private func settingsGroupTitle(_ title: String) -> some View {
+        Text(title).font(.system(size: 13, weight: .semibold)).accessibilityAddTraits(.isHeader)
+    }
+
+    private var importControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            WatchChoiceRow(title: "Automatically organize new imports",
+                           detail: "Generate labels, descriptions, and categories with the provider selected in AI & organization.",
+                           selected: $draft.automaticOnImport)
+            WatchChoiceRow(title: "Copy imported files into the library",
+                           detail: "Store a copy in Atelier. When off, Atelier references each original in its existing location.",
+                           selected: Binding(get: { draft.copyImports ?? false }, set: { draft.copyImports = $0 }))
+            Divider().padding(.vertical, 4)
+            ThumbnailStorageView(model: model)
+        }
+    }
+
+    private var organizationControls: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                settingsGroupTitle("Provider")
+                Picker("AI provider", selection: $draft.engine) {
+                    ForEach(AnalysisEngine.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                if draft.engine == .chatGPT { chatGPTControls }
+                else if draft.engine.usesAPIKey { apiControls }
+                else if draft.engine == .ollama { ollamaControls }
+                else {
+                    Text("Apple Vision detects subjects and readable text. Descriptions are factual recognition summaries; custom instructions require a language model.")
+                        .font(.panelBody).foregroundStyle(palette.secondary).lineSpacing(3)
+                }
+                if !connectionStatus.isEmpty {
+                    HStack(alignment: .top, spacing: 7) {
+                        if checking { StatusIndicator(state: .working) }
+                        Text(connectionStatus).font(.panelBody).foregroundStyle(palette.secondary).textSelection(.enabled)
+                    }
+                }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 18) {
+                if draft.engine != .appleVision {
+                    VStack(alignment: .leading, spacing: 8) {
+                        settingsGroupTitle("Organization instructions")
+                        TextEditor(text: $draft.customInstructions)
+                            .font(.system(size: 12))
+                            .scrollContentBackground(.hidden)
+                            .frame(height: 100)
+                            .inspectorField(fill: palette.sidebar)
+                            .overlay(alignment: .topLeading) {
+                                if draft.customInstructions.isEmpty {
+                                    Text("What should the model focus on?")
+                                        .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                                        .padding(.horizontal, 13).padding(.vertical, 11)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    settingsGroupTitle("Image naming instructions")
+                    TextEditor(text: Binding(
+                        get: { draft.namingInstructions ?? "" },
+                        set: { draft.namingInstructions = $0 }
+                    ))
+                    .font(.system(size: 12))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 70)
+                    .inspectorField(fill: palette.sidebar)
+                    .overlay(alignment: .topLeading) {
+                        if (draft.namingInstructions ?? "").isEmpty {
+                            Text("For example: Use 2–6 words, emphasizing the subject and style.")
+                                .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                                .padding(.horizontal, 13).padding(.vertical, 11)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    Text(draft.engine == .appleVision
+                         ? "Built-in recognition suggests names from detected subjects. Naming instructions require a language model."
+                         : "Used when you click Suggest with AI in an image’s inspector. The original filename stays the same.")
+                        .font(.panelFootnote).foregroundStyle(palette.secondary)
+                }
+            }
+        }
+    }
+
+    private var appearanceControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Color theme", selection: Binding(get: { draft.colorSchemeName ?? "system" }, set: { draft.colorSchemeName = $0 })) {
+                Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark")
+            }.pickerStyle(.segmented)
+            colorRow(
+                title: "Background",
+                description: "Main window background. Panels and selection derive matching shades.",
+                defaultHex: draft.colorSchemeName == "light" ? "#F9F8F4" : "#202220",
+                selection: $draft.backgroundHex
+            )
+            colorRow(
+                title: "Accent",
+                description: "Buttons, links, favorites, and selection highlights.",
+                defaultHex: "#4C634D",
+                selection: $draft.accentHex
+            )
+            colorRow(
+                title: "Text",
+                description: "Primary text color. A choice that would be unreadable on the theme background falls back to the theme ink.",
+                defaultHex: "#2B302B",
+                selection: $draft.textHex
+            )
+        }
+    }
+
+    private var categoryControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach($categoryRows) { $row in
+                    HStack(spacing: 8) {
+                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                        TextField("Category name", text: $row.name)
+                            .textFieldStyle(.plain)
+                            .onSubmit { commitRename($row) }
+                        Button { requestDelete(row) } label: {
+                            Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
+                        }
+                        .buttonStyle(PressScale()).foregroundStyle(palette.secondary)
+                        .frame(width: 20, height: 20).contentShape(Rectangle())
+                        .help("Delete category")
+                        .accessibilityLabel("Delete category \(row.name)")
+                    }
+                    .padding(7).background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
+                    .onDrag { NSItemProvider(object: row.id.uuidString as NSString) }
+                    .onDrop(of: [.text], delegate: CategoryReorderDelegate(itemID: row.id, rows: $categoryRows))
+                }
+                HStack {
+                    TextField("Add a category", text: $newCategory)
+                        .textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
+                    Button("Add") {
+                        let value = newCategory.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !value.isEmpty else { return }
+                        if categoryRows.contains(where: { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(value) == .orderedSame }) {
+                            categoryNotice = "A category named “\(value)” already exists."
+                        } else {
+                            categoryRows.append(CategoryRow(name: value, original: nil)); newCategory = ""; categoryNotice = ""
+                        }
+                    }
+                }
+                if !categoryNotice.isEmpty {
+                    Text(categoryNotice).font(.panelFootnote).foregroundStyle(.red)
+                }
+                Text("The model chooses from these categories. Rename inline, drag to reorder, or delete. Saving moves assets from deleted categories to Uncategorized; renames carry their assets over.")
+                    .font(.panelFootnote).foregroundStyle(palette.secondary)
+            }
+            .alert("Delete category?", isPresented: Binding(
+                get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
+            )) {
+                Button("Delete", role: .destructive) {
+                    if let pendingDeletion { categoryRows.removeAll { $0.id == pendingDeletion.id } }
+                    pendingDeletion = nil
+                }
+                Button("Cancel", role: .cancel) { pendingDeletion = nil }
+            } message: {
+                let name = pendingDeletion.map { $0.original ?? $0.name } ?? ""
+                Text("“\(name)” is used by \(assetCount(for: name)) \(assetCount(for: name) == 1 ? "asset" : "assets"). Saving will move \(assetCount(for: name) == 1 ? "it" : "them") to Uncategorized.")
+            }
+            Button("Restore default categories") {
+                let existing = Set(categoryRows.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+                for name in AutomationSettings.defaultCategories where !existing.contains(name.lowercased()) {
+                    categoryRows.append(CategoryRow(name: name, original: name))
+                }
+                categoryNotice = ""
+            }
+                .buttonStyle(.link).font(.panelBody)
+        }
     }
 
     private var chatGPTControls: some View {
@@ -529,6 +663,7 @@ struct AutomationSettingsView: View {
         }
     }
     private func save() {
+        saveError = nil
         do {
             if draft.engine.usesAPIKey {
                 _ = try connection.wrappedValue.endpoint(for: draft.engine)
@@ -541,7 +676,6 @@ struct AutomationSettingsView: View {
                 guard draft.chatGPTModel?.isEmpty == false else { throw ProviderError.missingModel }
             }
             saving = true
-            savedAppearance = true
             var seen = Set<String>()
             let finalNames = categoryRows.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty && $0 != "Uncategorized" && seen.insert($0.lowercased()).inserted }
@@ -561,10 +695,16 @@ struct AutomationSettingsView: View {
             }
             let deletions = Set(model.automationSettings.validCategories).subtracting(presentOriginals)
             Task {
-                await model.saveSettings(draft)
-                model.migrateCategories(renames: renames, deletions: Array(deletions))
-                saving = false; dismiss()
+                do {
+                    try await model.commitSettings(draft)
+                    savedAppearance = true
+                    model.migrateCategories(renames: renames, deletions: Array(deletions))
+                    dismiss()
+                } catch {
+                    saveError = error.localizedDescription
+                }
+                saving = false
             }
-        } catch { connectionStatus = error.localizedDescription }
+        } catch { saveError = error.localizedDescription }
     }
 }

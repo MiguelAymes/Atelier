@@ -1,6 +1,6 @@
-# Watched folders — Atelier 0.4.0
+# Watched folders
 
-Open **Watched Folders** from the sidebar’s folder/gear button, **Connect folders…**, or the File menu. The management screen opens the connected three-step setup: select one or several directories, set options, then start watching. Drag-and-drop imports and manual Atelier collections remain available.
+Choose **Settings → Watched folders** in the sidebar or **File → Watched Folders…** in the menu bar. Click **Connect folders…**, choose one or more directories, set options, then start watching. Drag-and-drop imports and manual Atelier collections remain available.
 
 ## Behavior
 
@@ -11,7 +11,7 @@ Open **Watched Folders** from the sidebar’s folder/gear button, **Connect fold
 - Initial existing files can be indexed or ignored. A persisted baseline makes the latter choice work across app restarts, including an initially empty directory.
 - Multiple sources use a shared, bounded queue with per-folder quotas and rotating priority. Unchanged files are checked by metadata rather than re-hashed. UI asset updates are batched. Stable scans do not rewrite the entire manifest just to advance a timestamp.
 - Overlapping recursive sources and Atelier’s own library are rejected. A non-recursive parent and a separately watched child can coexist.
-- Identical content uses one asset in All assets with multiple source locations. Source-scoped browsing is available in the sidebar and source paths are shown in the inspector.
+- Identical content uses one asset in All assets with multiple source locations. Choose **Show assets** on a connected folder to browse that source. The inspector shows the source paths.
 - Renames, moves within a source, and changed content retain a unique referenced asset’s identity and annotations. If one shared copy changes, it splits into a new entry with copied annotations and leaves the other source associated with the original content. When changed content matches a different existing asset, locations attach to that existing match; annotations on the previous entry are retained with a missing-source warning rather than showing the wrong bytes.
 - Deletion marks the source missing and keeps annotations and cached thumbnails. An unavailable or incompletely readable root is not treated as an empty folder. Reconnect restores the same watched-folder identity.
 - Disconnect keeps entries by default. Its optional Trash action applies only to entries created by watching that folder and not shared with another watched folder. Manual imports remain. This is recoverable Atelier Trash, never deletion of source files.
@@ -22,7 +22,7 @@ Open **Watched Folders** from the sidebar’s folder/gear button, **Connect fold
 
 The implementation adapts the SwiftPieces [Step Tray](https://swiftpieces.com/docs/components/sheets/step-tray), [Choice Group](https://swiftpieces.com/docs/components/inputs/choice-group), [Status Morph](https://swiftpieces.com/docs/components/feedback/status-morph), [Commit Button](https://swiftpieces.com/docs/components/controls/commit-button), and [Confirm Sheet](https://swiftpieces.com/docs/components/sheets/confirm-sheet) patterns to Atelier’s macOS palette and desktop controls. It does not import their iOS/UIKit implementations. Existing `StatusIndicator` and `OperationButtonLabel` provide shared operation feedback instead of competing legacy controls.
 
-`LibraryView` presents `WatchedFoldersView` using `LibraryModel.presentWatchedFolders`. The sidebar and File menu both set that property. `WatchedFoldersView` presents `WatchedFolderSetupView`; its final action calls `LibraryModel.addWatchedFolders`. Startup calls `startWatchingFolders`, and graceful quit cancels and awaits scans. The UI is connected to persistent repository operations; it is not an unused preview or standalone demo.
+The Settings sheet embeds `WatchedFoldersView` on its Watched folders page. The File menu opens the standalone manager through `LibraryModel.presentWatchedFolders`. Both versions present `WatchedFolderSetupView`, whose final action calls `LibraryModel.addWatchedFolders`. Startup calls `startWatchingFolders`, and graceful quit cancels and awaits scans.
 
 ## Validation
 

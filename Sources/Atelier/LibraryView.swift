@@ -348,7 +348,9 @@ struct LibraryView: View {
             }
             .padding(28).frame(width: 420)
         }
-        .sheet(isPresented: $model.presentAutomationSettings) { AutomationSettingsView(model: model) }
+        .sheet(item: $model.settingsSection) { section in
+            AutomationSettingsView(model: model, initialSection: section)
+        }
         .sheet(isPresented: $model.presentWatchedFolders) { WatchedFoldersView(model: model) }
         .background {
             Button("Search") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden()
@@ -357,6 +359,7 @@ struct LibraryView: View {
         .onChange(of: model.browserAssets.map(\.id)) { _, ids in
             let displayed = Set(ids)
             cardGeometry.frames = cardGeometry.frames.filter { displayed.contains($0.key) }
+            cardGeometry.marqueeFrames = cardGeometry.marqueeFrames.filter { displayed.contains($0.key) }
         }
         .onChange(of: model.query) { _, _ in model.selectedIDs = [] }
         .onChange(of: model.kind) { _, _ in model.selectedIDs = [] }
@@ -366,7 +369,6 @@ struct LibraryView: View {
     private var sidebarSections: some View {
         LazyVStack(alignment: .leading, spacing: 4) {
             sidebarLibrary
-            sidebarWatchedFolders
             sidebarCategories
             sidebarFolders
             sidebarSmartFolders
@@ -387,41 +389,10 @@ struct LibraryView: View {
         navigationRow("Untagged", symbol: "tag.slash", scope: .untagged)
     }
 
-    @ViewBuilder private var sidebarWatchedFolders: some View {
-        HStack {
-            EyebrowLabel("WATCHED FOLDERS")
-            Spacer()
-            Button { model.presentWatchedFolders = true } label: { Image(systemName: "folder.badge.gearshape") }
-                .buttonStyle(PressScale()).accessibilityLabel("Manage watched folders")
-        }.padding(.horizontal, 14).padding(.top, 24).padding(.bottom, 8)
-        if model.watchedFolders.isEmpty {
-            Button { model.presentWatchedFolders = true } label: {
-                Label("Connect folders…", systemImage: "plus").font(.panelBody)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-            }.buttonStyle(PressScale()).accessibilityLabel("Connect watched folders")
-        } else {
-            ForEach(model.watchedFolders) { folder in
-                navigationRow(folder.name, symbol: folder.isPaused ? "pause.circle" : folder.isUnavailable ? "externaldrive.badge.exclamationmark" : "folder.badge.arrow.trianglehead.2.clockwise",
-                    scope: .watched(folder.id))
-                    .contextMenu {
-                        Button("Manage watched folders…") { model.presentWatchedFolders = true }
-                        Button("Scan now") { Task { await model.scanWatchedFolders(folderID: folder.id) } }
-                            .disabled(model.isScanningFolders || folder.isPaused)
-                        Button(folder.isPaused ? "Resume watching" : "Pause watching") { Task { await model.pauseWatchedFolder(folder) } }
-                            .disabled(model.isScanningFolders)
-                    }
-            }
-        }
-    }
-
     @ViewBuilder
     private var sidebarCategories: some View {
-        HStack {
-            SidebarSectionHeader(title: "CATEGORIES", expanded: $categoriesExpanded)
-            Spacer()
-            Button { model.presentAutomationSettings = true } label: { Image(systemName: "gearshape").font(.system(size: 12)) }
-                .buttonStyle(PressScale()).accessibilityLabel("Settings: categories, AI, and appearance").disabled(model.isOrganizing)
-        }.padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
+        SidebarSectionHeader(title: "CATEGORIES", expanded: $categoriesExpanded)
+            .padding(.horizontal, 14).padding(.top, 29).padding(.bottom, 8)
         FoldingSection(expanded: categoriesExpanded, motion: SidebarFold.motion(reduceMotion: reduceMotion)) {
             ForEach(model.categories, id: \.self) { category in
                 if model.count(for: .category(category)) > 0 {
@@ -576,7 +547,22 @@ struct LibraryView: View {
             ScrollView {
                 sidebarSections
             }.scrollIndicators(.hidden)
-            navigationRow("Trash", symbol: "trash", scope: .trash).padding(.horizontal, 12).padding(.bottom, 14)
+            navigationRow("Trash", symbol: "trash", scope: .trash).padding(.horizontal, 12)
+            Button { model.openSettings() } label: {
+                HStack(spacing: 11) {
+                    Image(systemName: "gearshape").font(.system(size: 13)).frame(width: 17)
+                        .accessibilityHidden(true)
+                    Text("Settings").font(.system(size: 12))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 13).padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScale())
+            .modifier(HoverWash())
+            .padding(.horizontal, 12).padding(.bottom, 14)
+            .help("Open Settings · ⌘,")
+            .disabled(model.isOrganizing)
             Rectangle().fill(palette.line).frame(height: 1)
             Button { NSWorkspace.shared.open(model.repository.root) } label: {
                 HStack(spacing: 10) {
@@ -638,7 +624,7 @@ struct LibraryView: View {
                             Button("Retry failed organization", action: retry)
                         }
                         Divider()
-                        Button("Organization Settings…") { model.presentAutomationSettings = true }.disabled(model.isOrganizing)
+                        Button("Organization Settings…") { model.openSettings(.organization) }.disabled(model.isOrganizing)
                         if model.isOrganizing {
                             Divider()
                             Button("Stop Organization") { model.cancelOrganization() }
@@ -743,90 +729,68 @@ struct LibraryView: View {
         MarqueeOverlayRect(marquee: marquee, accent: palette.accent)
     }
 
-    /// Cards under the current rubber band, from the cached card frames —
-    /// one dictionary pass per drag update, no per-card work.
-    private var marqueeTick: Set<UUID> {
-        guard let rect = marquee.normalizedRect else { return [] }
-        return GridGeometry.selection(in: rect, frames: cardGeometry.frames)
-    }
-
-    /// The live selection: cards under the band, plus cards that scrolled
-    /// out of the viewport while the band was over them (auto-scroll
-    /// survivors). Shrinking the band over visible cards drops them — the
-    /// band's coverage is the selection whenever the content isn't actively
-    /// scrolling. ⌘-additive drags also keep the pre-existing selection.
-    /// During the drag only the overlay hears about it — the model is
-    /// published exactly once, on release.
+    /// Update the overlay during the drag. Commit the selection only on release.
     private func applyMarqueeSelection(final: Bool) {
-        let scrolled = marquee.scrollOffset != marquee.lastOffset
-        marquee.lastOffset = marquee.scrollOffset
-        if !scrolled, marquee.viewportHeight > 0, let rect = marquee.normalizedRect {
-            marquee.accumulated = marquee.accumulated.filter { id in
-                guard let frame = cardGeometry.frames[id] else { return false }
-                return rect.intersects(frame)
-                    || frame.maxY <= 0            // scrolled off above
-                    || frame.minY >= marquee.viewportHeight  // scrolled off below
-            }
+        guard let rect = marquee.drag?.rect(at: marquee.current, scrollOffset: marquee.scrollOffset),
+              let covered = marquee.drag?.selection(in: rect, realizedFrames: cardGeometry.marqueeFrames) else { return }
+        let offset = marquee.scrollOffset
+        marquee.viewportRect = rect.offsetBy(dx: 0, dy: -offset)
+        marquee.highlightedFrames = cardGeometry.marqueeFrames.compactMap { id, frame in
+            guard covered.contains(id) else { return nil }
+            let viewportFrame = frame.offsetBy(dx: 0, dy: -offset)
+            guard viewportFrame.maxY > 0, viewportFrame.minY < marquee.viewportHeight else { return nil }
+            return viewportFrame
         }
-        marquee.accumulated.formUnion(marqueeTick)
-        // Recompute every tick: during auto-scroll the accumulated set can
-        // stay the same while the cards physically slide, and cached viewport
-        // rectangles would otherwise detach from their cards.
-        marquee.highlightedFrames = marquee.accumulated.compactMap { cardGeometry.frames[$0] }
         guard final else { return }
-        var selection = marquee.accumulated
-        if marquee.additive { selection.formUnion(model.selectedIDs) }
+        let selection = marquee.additive ? covered.union(model.selectedIDs) : covered
         if selection != model.selectedIDs { model.selectedIDs = selection }
     }
 
     private var marqueeGesture: some Gesture {
-        DragGesture(minimumDistance: 8)
+        DragGesture(minimumDistance: 8, coordinateSpace: .named("gridArea"))
             .onChanged { value in
                 marquee.pointerViewportY = value.location.y
                 // A card drag owns the pointer; the marquee must not arm
                 // alongside it (frame motion mid-drag can fool the
                 // empty-space check otherwise).
                 guard cardDrag.carry == nil else { return }
-                if marquee.start == nil {
+                if marquee.drag == nil {
                     // Only begin on empty space: a start inside any card
                     // belongs to that card's own drag (filing, export).
-                    guard GridGeometry.startsOnEmptySpace(value.startLocation, frames: cardGeometry.frames) else { return }
-                    marquee.start = value.startLocation
+                    let offset = marquee.scrollOffset
+                    let start = CGPoint(x: value.startLocation.x, y: value.startLocation.y + offset)
+                    guard GridGeometry.startsOnEmptySpace(start, frames: cardGeometry.marqueeFrames) else { return }
+                    marquee.drag = GridMarquee(start: value.startLocation, scrollOffset: offset)
                     marquee.additive = NSEvent.modifierFlags.contains(.command)
-                    marquee.accumulated = []
                     if !marquee.additive { model.selectedIDs = [] }
                 }
-                guard marquee.start != nil else { return }
                 marquee.current = value.location
                 applyMarqueeSelection(final: false)
                 updateMarqueeAutoscroll()
             }
             .onEnded { value in
-                guard marquee.start != nil else { return }
+                guard marquee.drag != nil else { return }
                 marquee.current = value.location
                 applyMarqueeSelection(final: true)
                 autoscrollTask?.cancel()
                 autoscrollTask = nil
-                marquee.start = nil
-                marquee.current = .zero
-                marquee.additive = false
-                marquee.accumulated = []
+                marquee.drag = nil
+                marquee.viewportRect = nil
                 marquee.highlightedFrames = []
             }
     }
 
     /// Dragging into the top/bottom edge band scrolls the grid under the
-    /// marquee; cards passing through the band accumulate into the selection.
-    /// Speed ramps with how deep the pointer sits in the band.
+    /// marquee. Speed ramps with how deep the pointer sits in the band.
     private func updateMarqueeAutoscroll() {
         let edge: CGFloat = 56
-        guard marquee.start != nil, marquee.viewportHeight > 0 else { return }
+        guard marquee.drag != nil, marquee.viewportHeight > 0 else { return }
         let y = marquee.pointerViewportY
         guard y < edge || y > marquee.viewportHeight - edge else { return }
         guard autoscrollTask == nil else { return }
         autoscrollTask = Task { @MainActor in
             var target = marquee.scrollOffset
-            while !Task.isCancelled, marquee.start != nil {
+            while !Task.isCancelled, marquee.drag != nil {
                 let y = marquee.pointerViewportY
                 let direction: CGFloat = y > marquee.viewportHeight - edge ? 1 : (y < edge ? -1 : 0)
                 guard direction != 0 else { break }
@@ -841,7 +805,6 @@ struct LibraryView: View {
                 let step = direction * (6 + 40 * penetration)
                 target += step
                 scrollPosition.scrollTo(point: CGPoint(x: 0, y: target))
-                applyMarqueeSelection(final: false)
                 try? await Task.sleep(for: .milliseconds(8))
             }
             autoscrollTask = nil
@@ -893,7 +856,7 @@ struct LibraryView: View {
                             AssetCard(asset: asset, repository: model.repository, selected: model.selectedIDs.contains(asset.id), thumbnailRevision: model.thumbnailRevision, query: model.query,
                                 analysisState: model.analysisState(for: asset),
                                 stackCount: model.stackCount(for: asset),
-                                marqueeActive: marquee.start != nil,
+                                marqueeActive: marquee.drag != nil,
                                 onCardFrame: { frame in
                                     guard cardGeometry.frames[asset.id] != frame else { return }
                                     cardGeometry.frames[asset.id] = frame
@@ -901,6 +864,10 @@ struct LibraryView: View {
                                 zoomNamespace: previewZoom,
                                 zoomed: model.previewImageAsset?.id == asset.id || model.previewVideoAsset?.id == asset.id || model.previewAnimatedAsset?.id == asset.id)
                                 .equatable()
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("gridContent")) } action: { frame in
+                                    cardGeometry.marqueeFrames[asset.id] = frame
+                                }
+                                .onDisappear { cardGeometry.marqueeFrames.removeValue(forKey: asset.id) }
                                 .contentShape(Rectangle())
                                 .contextMenu {
                                     Button { model.preview(asset) } label: { Label("Quick Look", systemImage: "eye") }
@@ -950,6 +917,7 @@ struct LibraryView: View {
                         }
                     }
                     .padding(.horizontal, 28).padding(.top, 6).padding(.bottom, 28)
+                    .coordinateSpace(name: "gridContent")
                     .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.1), value: model.visibleAssets.count)
                 }
                 .focusable().focused($gridFocused).focusEffectDisabled()
@@ -986,7 +954,8 @@ struct LibraryView: View {
                 .onScrollGeometryChange(for: CGFloat.self) { geo in
                     geo.contentOffset.y
                 } action: { _, new in
-                    if marquee.scrollOffset != new { marquee.scrollOffset = new }
+                    marquee.scrollOffset = new
+                    applyMarqueeSelection(final: false)
                 }
                 .onScrollGeometryChange(for: CGFloat.self) { geo in
                     geo.containerSize.height
@@ -2046,28 +2015,14 @@ private struct NavigationRowDrop: ViewModifier {
 /// re-evaluated the entire window — sidebar, toolbar, every card — on each
 /// mouse move, which made the rubber band lag the cursor.
 final class MarqueeGestureState: ObservableObject {
-    // Rect corners in VIEWPORT coordinates. The selection itself accumulates
-    // (see `accumulated`), so cards that scroll past under the band during
-    // auto-scroll stay selected without any viewport↔content coordinate
-    // conversion — that conversion silently desynced and broke selection.
-    @Published var start: CGPoint?
-    @Published var current: CGPoint = .zero
-    // Live-highlight outlines for the accumulated selection, drawn by the
-    // overlay so the drag never republishes the model (that re-rendered the
-    // window on every crossing and made the band hitch).
-    @Published var highlightedFrames: [CGRect] = []
+    var drag: GridMarquee?
+    var current: CGPoint = .zero
     var additive = false
     var pointerViewportY: CGFloat = 0
     var viewportHeight: CGFloat = 0
     var scrollOffset: CGFloat = 0
-    var lastOffset: CGFloat = 0
-    var accumulated: Set<UUID> = []
-
-    var normalizedRect: CGRect? {
-        guard let start else { return nil }
-        return CGRect(x: min(start.x, current.x), y: min(start.y, current.y),
-            width: abs(current.x - start.x), height: abs(current.y - start.y))
-    }
+    @Published var viewportRect: CGRect?
+    @Published var highlightedFrames: [CGRect] = []
 }
 
 /// The only view that observes the live marquee: the rubber band plus the
@@ -2087,7 +2042,7 @@ private struct MarqueeOverlayRect: View {
                     .frame(width: frame.width, height: frame.height)
                     .position(x: frame.midX, y: frame.midY)
             }
-            if let rect = marquee.normalizedRect {
+            if let rect = marquee.viewportRect {
                 Rectangle()
                     .fill(accent.opacity(0.10))
                     .overlay(Rectangle().stroke(accent.opacity(0.45), lineWidth: 1))

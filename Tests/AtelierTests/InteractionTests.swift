@@ -23,6 +23,47 @@ private extension ImportOutcome {
 }
 
 extension AtelierInteractionTests {
+    @Test @MainActor func settingsRoutesPreserveAnOpenDraftAndResetAfterDismissal() throws {
+        let fixture = try InteractionFixture(); defer { fixture.clean() }
+        let model = LibraryModel(repository: fixture.repository)
+        #expect(model.settingsSection == nil)
+        model.openSettings(.organization)
+        #expect(model.settingsSection == .organization)
+        model.openSettings()
+        #expect(model.settingsSection == .organization)
+        model.settingsSection = nil
+        model.openSettings()
+        #expect(model.settingsSection == .importStorage)
+        model.settingsSection = nil
+        model.isOrganizing = true
+        model.openSettings()
+        #expect(model.settingsSection == nil)
+    }
+
+    @Test @MainActor func failedSettingsWriteLeavesSavedValuesIntactForRetry() async throws {
+        let fixture = try InteractionFixture(); defer { fixture.clean() }
+        let model = LibraryModel(repository: fixture.repository)
+        let original = model.automationSettings
+        var draft = original
+        draft.categories = [" Art ", "art", "Books"]
+        draft.colorSchemeName = "dark"
+        let path = fixture.repository.root.appendingPathComponent("Automation.json")
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        do {
+            try await model.commitSettings(draft)
+            Issue.record("Writing settings over a directory should fail")
+        } catch {
+            #expect(model.automationSettings == original)
+        }
+        try FileManager.default.removeItem(at: path)
+        try await model.commitSettings(draft)
+        let saved = try await fixture.repository.automationSettings()
+        #expect(saved.categories == ["Art", "Books"])
+        #expect(saved.colorSchemeName == "dark")
+        #expect(model.automationSettings == saved)
+        #expect(model.appearance == saved)
+    }
+
     @Test func tagSuggestionsExcludeExistingVariantsAndRankPrefixes() {
         #expect(TagEditing.unique(["  Render ", "render", "", "RENDER", "Colour"]) == ["Render", "Colour"])
         #expect(TagEditing.suggestions(for: "re", from: ["Architecture", "Render", "RENDER", "Reference", "Red"], excluding: ["render"]) == ["Red", "Reference", "Architecture"])

@@ -53,6 +53,11 @@ struct AtelierApp: App {
         .defaultSize(width: 1360, height: 860)
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { model?.openSettings() }
+                    .keyboardShortcut(",", modifiers: .command)
+                    .disabled(model == nil || model?.isOrganizing == true)
+            }
             CommandGroup(after: .newItem) {
                 Button("Import Files…") { model?.chooseImport() }.keyboardShortcut("i", modifiers: .command)
                     .disabled(model == nil || model?.isImporting == true)
@@ -75,7 +80,7 @@ struct AtelierApp: App {
                     .keyboardShortcut("o", modifiers: [.command, .shift]).disabled(model?.selectedIDs.isEmpty != false || model?.scope == .trash)
                 Button("Organize Unprocessed Assets") { if let model { model.organize(ids: model.unorganizedIDs) } }
                     .disabled(model?.unorganizedIDs.isEmpty != false)
-                Button("Organization Settings…") { model?.presentAutomationSettings = true }.disabled(model == nil || model?.isOrganizing == true)
+                Button("Organization Settings…") { model?.openSettings(.organization) }.disabled(model == nil || model?.isOrganizing == true)
                 Divider()
                 Button("Select All Assets in This View") { model?.selectAllVisibleAssets() }
                     .keyboardShortcut("a", modifiers: [.command, .shift])

@@ -26,7 +26,7 @@ struct CommandPalette: View {
             .init(title: "Untagged", subtitle: "Library", symbol: "tag.slash") { model.navigate(.untagged) },
             .init(title: "Trash", subtitle: "Library", symbol: "trash") { model.navigate(.trash) },
             .init(title: "Import Files…", subtitle: "Action", symbol: "square.and.arrow.down") { model.chooseImport() },
-            .init(title: "Organization Settings…", subtitle: "Action", symbol: "slider.horizontal.3") { model.presentAutomationSettings = true },
+            .init(title: "Organization Settings…", subtitle: "Action", symbol: "slider.horizontal.3") { model.openSettings(.organization) },
             .init(title: "Organize Unprocessed Assets", subtitle: "Action", symbol: "sparkles") { model.organize(ids: model.unorganizedIDs) },
             .init(title: "Toggle Inspector", subtitle: "Action", symbol: "sidebar.right") { model.showInspector.toggle() },
             .init(title: "Theme: Light", subtitle: "Appearance", symbol: "sun.max") { model.applyTheme("light") },

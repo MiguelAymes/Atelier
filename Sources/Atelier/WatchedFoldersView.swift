@@ -7,6 +7,7 @@ import AtelierCore
 /// existing palette, and every control is wired to the library model.
 struct WatchedFoldersView: View {
     @Bindable var model: LibraryModel
+    var embedded = false
     @Environment(\.dismiss) private var dismiss
     @State private var adding = false
     @State private var disconnecting: WatchedFolder?
@@ -16,31 +17,39 @@ struct WatchedFoldersView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("Watched folders").font(.system(size: 28, design: .serif))
-                    Text("New files appear automatically. Your originals stay in place.")
-                        .font(.system(size: 12)).foregroundStyle(palette.secondary)
+            if !embedded {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("Watched folders").font(.system(size: 28, design: .serif))
+                        Text("New files appear automatically. Your originals stay in place.")
+                            .font(.system(size: 12)).foregroundStyle(palette.secondary)
+                    }
+                    Spacer()
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Divider()
             }
-            Divider()
             if model.watchedFolders.isEmpty {
                 VStack(spacing: 14) {
                     Image(systemName: "folder.badge.plus").font(.system(size: 36, weight: .light)).foregroundStyle(palette.accent)
-                    Text("Keep inspiration connected.").font(.system(size: 22, design: .serif))
-                    Text("Choose one folder or several. Atelier catches new files while it’s open,\nand checks for changes when you return.")
-                        .multilineTextAlignment(.center).font(.system(size: 12)).foregroundStyle(palette.secondary)
-                    Button("Connect folders…") { adding = true }.buttonStyle(WatchButtonStyle(primary: true))
-                        .accessibilityIdentifier("watch.connect")
-                }.frame(maxWidth: .infinity, minHeight: 220)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(model.watchedFolders) { folder in folderRow(folder) }
+                    Text(embedded ? "No watched folders" : "Keep inspiration connected.")
+                        .font(.system(size: 22, design: .serif))
+                    if !embedded {
+                        Text("Choose one folder or several. Atelier catches new files while it’s open,\nand checks for changes when you return.")
+                            .multilineTextAlignment(.center).font(.system(size: 12)).foregroundStyle(palette.secondary)
                     }
-                }.frame(minHeight: 180, maxHeight: 360)
+                    connectButton
+                }.frame(maxWidth: .infinity, minHeight: 220)
+            } else if embedded {
+                HStack {
+                    Text("Connected folders").font(.system(size: 13, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    connectButton
+                }
+                folderList
+            } else {
+                ScrollView { folderList }.frame(minHeight: 180, maxHeight: 360)
             }
             if let error = model.watchedFolderError {
                 Label(error, systemImage: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(.orange)
@@ -52,15 +61,13 @@ struct WatchedFoldersView: View {
                                          state: model.isScanningFolders ? .working : .idle)
                 }.disabled(model.isScanningFolders || model.watchedFolders.allSatisfy(\.isPaused))
                 Spacer()
-                if !model.watchedFolders.isEmpty {
-                    Button("Connect folders…") { adding = true }.buttonStyle(WatchButtonStyle(primary: true))
-                        .disabled(model.isScanningFolders).accessibilityIdentifier("watch.connect")
-                }
+                if !embedded && !model.watchedFolders.isEmpty { connectButton }
             }
             Text("Checks every few seconds while Atelier is open. Paused and unavailable folders keep their existing entries and annotations.")
                 .font(.panelFootnote).foregroundStyle(palette.secondary)
         }
-        .padding(28).frame(width: 720)
+        .padding(embedded ? 0 : 28)
+        .frame(width: embedded ? nil : 720)
         .background(palette.canvas).foregroundStyle(palette.ink).tint(palette.accent)
         .buttonStyle(WatchButtonStyle())
         .preferredColorScheme(model.effectiveColorScheme)
@@ -85,6 +92,19 @@ struct WatchedFoldersView: View {
             }.padding(28).frame(width: 490).background(palette.canvas).environment(\.palette, palette)
                 .foregroundStyle(palette.ink).buttonStyle(WatchButtonStyle())
                 .preferredColorScheme(model.effectiveColorScheme)
+        }
+    }
+
+    private var connectButton: some View {
+        Button("Connect folders…") { adding = true }
+            .buttonStyle(WatchButtonStyle(primary: true))
+            .disabled(model.isScanningFolders)
+            .accessibilityIdentifier("watch.connect")
+    }
+
+    private var folderList: some View {
+        LazyVStack(spacing: 12) {
+            ForEach(model.watchedFolders) { folder in folderRow(folder) }
         }
     }
 
@@ -121,6 +141,11 @@ struct WatchedFoldersView: View {
                     .accessibilityLabel("Discovering files in \(folder.name)")
             }
             HStack {
+                Button("Show assets") {
+                    model.navigate(.watched(folder.id))
+                    dismiss()
+                }
+                .accessibilityLabel("Show assets in \(folder.name)")
                 Spacer()
                 Button {
                     Task { await model.pauseWatchedFolder(folder) }

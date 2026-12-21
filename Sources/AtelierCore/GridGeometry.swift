@@ -33,3 +33,24 @@ public enum GridGeometry {
         }?.key
     }
 }
+
+/// The anchor and measured cards stay in scroll-content coordinates for one drag.
+public struct GridMarquee {
+    private let anchor: CGPoint
+    private var measuredFrames: [UUID: CGRect] = [:]
+
+    public init(start: CGPoint, scrollOffset: CGFloat) {
+        anchor = CGPoint(x: start.x, y: start.y + scrollOffset)
+    }
+
+    public func rect(at pointer: CGPoint, scrollOffset: CGFloat) -> CGRect {
+        let y = pointer.y + scrollOffset
+        return CGRect(x: min(anchor.x, pointer.x), y: min(anchor.y, y),
+                      width: abs(anchor.x - pointer.x), height: abs(anchor.y - y))
+    }
+
+    public mutating func selection(in rect: CGRect, realizedFrames: [UUID: CGRect]) -> Set<UUID> {
+        measuredFrames.merge(realizedFrames, uniquingKeysWith: { _, latest in latest })
+        return GridGeometry.selection(in: rect, frames: measuredFrames)
+    }
+}

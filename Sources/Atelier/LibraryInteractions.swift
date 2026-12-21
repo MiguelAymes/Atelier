@@ -8,6 +8,7 @@ import SwiftUI
 /// It must not publish a window update for every card on every scroll tick.
 @MainActor final class CardFrameStore {
     var frames: [UUID: CGRect] = [:]
+    var marqueeFrames: [UUID: CGRect] = [:]
 
     var binding: Binding<[UUID: CGRect]> {
         Binding(get: { self.frames }, set: { self.frames = $0 })

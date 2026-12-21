@@ -24,7 +24,7 @@ Asset search treats a space as completion of a word: `car` can match `cargo`, wh
 
 Choose **Sort by → Custom** to reorder library cards by dragging onto a card (insertion before that card). Grid/list support selected groups, and a collapsed stack moves its members together. Positions save globally in `CustomOrder.json`; other sort modes preserve their existing behavior.
 
-Thumbnails remain bounded to 640 pixels and one preferred cache file per asset. New opaque thumbnails use JPEG at quality 0.76 only when at least 10% smaller than PNG; transparency stays PNG. **Settings → Thumbnail storage → Optimize existing thumbnail cache** compacts older previews and reports savings. Originals remain unchanged. The cache grows with the asset count; no disk quota or automatic eviction is implemented.
+Thumbnails remain bounded to 640 pixels and one preferred cache file per asset. New opaque thumbnails use JPEG at quality 0.76 only when at least 10% smaller than PNG. Transparency stays PNG. **Settings → Import & storage → Thumbnail storage → Optimize existing thumbnail cache** compacts older previews and reports savings. Originals remain unchanged. The cache grows with the asset count and has no disk quota or automatic eviction.
 
 ## Open the app
 
@@ -42,9 +42,9 @@ Open `dist/Atelier.app`. The current build targets Apple Silicon, macOS 15 or ne
 - Exact-content SHA-256 duplicate detection. Importing an existing item from Trash restores it to the library; active duplicates are skipped.
 - Original-file export and Finder reveal. Exports preserve the original bytes and original filename. Choose a new export filename if the destination already exists; existing files are never overwritten.
 
-## Appearance and category management (v0.4.0)
+## Settings
 
-- A settings button in the sidebar opens **Organization Settings**, which now gathers the AI provider, organization instructions, categories, and appearance in one place.
+- Click **Settings** below Trash in the sidebar or press **⌘,**. Use the five pages to manage **Import & storage**, **Watched folders**, **AI & organization**, **Categories**, and **Appearance**.
 - The category list in settings is fully editable: rename inline, drag to reorder, delete with the ✕ button, and add new entries. Empty and duplicate names (case-insensitive) are rejected. The saved order drives the sidebar and the inspector's category picker.
 - Deleting a category that assets still use asks first; saving then moves those assets to Uncategorized. Renaming a category carries its assets to the new name. **Restore default categories** adds any missing defaults back without removing your custom categories.
 - **Color theme**: System, Light, or Dark. System reads the macOS appearance setting directly—not the app's own override—and tracks it live, so switching Light → System lands on your current macOS theme immediately and follows later system changes while the app runs. Theme changes preview live across the whole window—including the settings sheet—while you pick; **Save settings** persists them, and **Cancel** (or closing the sheet) reverts the preview. Appearance is stored per library in `Automation.json` alongside the other organization settings.
@@ -56,13 +56,13 @@ Open `dist/Atelier.app`. The current build targets Apple Silicon, macOS 15 or ne
 
 ## Watched folders
 
-Open **Watched Folders** from the sidebar or File menu, then **Connect folders…**. Select several source directories, choose whether to include subfolders and existing files, and start watching. New files appear automatically while Atelier is open; it catches up after reopening. Originals remain in place, duplicates share an entry, and missing sources retain their tags and notes. Each source can be paused, scanned, reconnected, configured, or disconnected independently. Automatic labels are optional and use the existing provider permissions.
+Open **Settings → Watched folders** or **File → Watched Folders…**, then choose **Connect folders…**. Select one or more directories, choose whether to include subfolders and existing files, and start watching. New files appear automatically while Atelier is open. It catches up after reopening. Originals remain in place, duplicates share an entry, and missing sources retain their tags and notes. Each source can be paused, scanned, reconnected, configured, or disconnected independently. Select **Show assets** to browse one source. Automatic labels are optional and use the existing provider permissions.
 
 The setup and management UI adapts the SwiftPieces Step Tray, Choice Group, Status Morph, Commit Button, and Confirm Sheet patterns for macOS. See [behavior and validation](docs/watched-folders.md).
 
 ## Automatic organization
 
-New imports are queued for the selected recognition engine automatically. Open **Organize → Organization Settings** to change the engine, instructions, category list, or automatic-import switch. Existing assets are not changed until you choose **Organize Unprocessed Assets** or **Organize Selected Assets** (⇧⌘O).
+Use **Settings → Import & storage** to turn automatic organization on or off. **Organize → Organization Settings** opens **AI & organization** for the engine and instructions. Edit the category list on the **Categories** page. To organize existing assets, choose **Organize Unprocessed Assets** or **Organize Selected Assets** (⇧⌘O).
 
 The default engine is **Qwen2.5-VL 3B through Ollama**, an image-capable local model installed with the user's approval. Ollama must be running. The text-only Gemma2 model cannot read images and is rejected by the model check. The Ollama connection only uses `127.0.0.1:11434`; cloud-backed Ollama models are rejected. It submits a resized image or representative video frame to the local server, never to a remote AI API. No API key is required.
 
@@ -76,7 +76,7 @@ Automation settings are saved per library in `Automation.json`. Existing v0.1 me
 
 ## Connect another AI provider
 
-Open **Organize → Organization Settings → AI provider**. Existing libraries keep their current local engine. Selecting a cloud provider does not grant image-upload permission automatically.
+Open **Settings → AI & organization → AI provider**. Existing libraries keep their current local engine. Selecting a cloud provider does not grant image-upload permission automatically.
 
 ### ChatGPT browser sign-in
 
@@ -123,6 +123,7 @@ Claude API access uses a Claude Console API key, optional workspace ID, and the 
 | New folder | ⇧⌘N |
 | Search | ⌘F |
 | Quick command palette | ⌘K |
+| Settings | ⌘, |
 | Preview | Space while grid is focused, or ⌘Y |
 | Previous / next asset | Left / right arrow while grid is focused |
 | Previous / next preview | Left/up or right/down arrow while preview is open |
