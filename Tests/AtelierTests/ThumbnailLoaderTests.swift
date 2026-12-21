@@ -42,8 +42,10 @@ extension AtelierInteractionTests {
         try data.write(to: repository.thumbnailURL(for: asset))
         let loader = ThumbnailLoader()
         let image = try #require(await loader.image(asset: asset, repository: repository, revision: 0))
-        let rep = try #require(image.representations.first)
-        #expect(rep.pixelsWide == 640 && rep.pixelsHigh <= 640)
+        // The first AppKit representation can report double the raster dimensions on Retina.
+        let decoded = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        #expect(decoded.width == 640)
+        #expect(decoded.height == 427)
         #expect(loader.cachedImage(asset: asset, repository: repository, revision: 0) === image)
         try FileManager.default.removeItem(at: repository.thumbnailURL(for: asset))
         #expect(await loader.image(asset: asset, repository: repository, revision: 0) === image)
