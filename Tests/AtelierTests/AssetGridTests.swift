@@ -3,6 +3,7 @@ import Observation
 import SwiftUI
 import Testing
 @testable import Atelier
+import AtelierCore
 
 @MainActor @Observable
 private final class GridProbe {
@@ -58,9 +59,77 @@ private struct ProbeGrid: View {
     }
 }
 
+private struct MarqueeProbeGrid: View {
+    let probe: GridProbe
+    let store: CardFrameStore
+    let selected: Set<UUID>
+
+    var body: some View {
+        ScrollView {
+            AssetGrid(minimumCardWidth: 180, retainsCards: false) {
+                ForEach(probe.order, id: \.self) { id in
+                    (selected.contains(id) ? Color.green : Color.blue).frame(height: 150)
+                        .modifier(MarqueeCardFrame(id: id, store: store))
+                        .onDisappear { probe.disappearances += 1 }
+                }
+            }
+            .padding(.horizontal, 28).padding(.top, 6)
+            .coordinateSpace(name: "gridContent")
+        }
+        .coordinateSpace(name: "gridArea")
+        .scrollPosition(Bindable(probe).position)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
+            probe.drag.scrollOffset = offset
+        }
+        .frame(width: 650, height: 350)
+    }
+}
+
 /// Exercise SwiftUI's actual child lifetime and geometry, including cards
 /// outside the viewport. Arithmetic-only tests cannot detect recycled cells.
 extension AtelierInteractionTests {
+    @Test @MainActor func marqueeReselectsTheSameCardsAfterScrollingAndClearing() async throws {
+        _ = NSApplication.shared
+        let probe = GridProbe(), store = CardFrameStore()
+        let host = NSHostingView(rootView: MarqueeProbeGrid(probe: probe, store: store, selected: []))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 650, height: 350),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+
+        func settle() async throws {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+            host.layoutSubtreeIfNeeded()
+        }
+        try await settle()
+        // Three columns. Sweep the first column down six rows, clear, then
+        // sweep back up through the same rows with a fresh gesture.
+        let expected = Set(stride(from: 0, to: 18, by: 3).map { probe.order[$0] })
+        for down in [true, false, true] {
+            let start = CGPoint(x: 10, y: down ? 1 : 320)
+            var drag = GridMarquee(start: start, scrollOffset: probe.drag.scrollOffset)
+            let pointer = CGPoint(x: 80, y: down ? 320 : 1)
+            var selected = Set<UUID>()
+            for step in 0...4 {
+                let offset = CGFloat(down ? step : 4 - step) * 171
+                probe.position.scrollTo(point: CGPoint(x: 0, y: offset))
+                try await settle()
+                #expect(abs(probe.drag.scrollOffset - offset) < 1)
+                let rect = drag.rect(at: pointer, scrollOffset: probe.drag.scrollOffset)
+                selected = drag.selection(in: rect, realizedFrames: store.marqueeFrames)
+            }
+            #expect(probe.disappearances > 0)
+            #expect(selected == expected)
+            host.rootView = MarqueeProbeGrid(probe: probe, store: store, selected: selected)
+            try await settle()
+            host.rootView = MarqueeProbeGrid(probe: probe, store: store, selected: [])
+            try await settle()
+        }
+    }
+
     @Test(arguments: [false, true]) @MainActor func retainedGridKeepsCardsAliveAcrossWrappingAndFarMoves(list: Bool) async throws {
         _ = NSApplication.shared
         let probe = GridProbe()

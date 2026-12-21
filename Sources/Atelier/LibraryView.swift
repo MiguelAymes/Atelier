@@ -864,10 +864,7 @@ struct LibraryView: View {
                                 zoomNamespace: previewZoom,
                                 zoomed: model.previewImageAsset?.id == asset.id || model.previewVideoAsset?.id == asset.id || model.previewAnimatedAsset?.id == asset.id)
                                 .equatable()
-                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("gridContent")) } action: { frame in
-                                    cardGeometry.marqueeFrames[asset.id] = frame
-                                }
-                                .onDisappear { cardGeometry.marqueeFrames.removeValue(forKey: asset.id) }
+                                .modifier(MarqueeCardFrame(id: asset.id, store: cardGeometry))
                                 .contentShape(Rectangle())
                                 .contextMenu {
                                     Button { model.preview(asset) } label: { Label("Quick Look", systemImage: "eye") }
@@ -2148,8 +2145,8 @@ struct AssetCard: View, Equatable {
         .animation(reduceMotion || marqueeActive ? nil : .spring(duration: 0.15, bounce: 0), value: selected)
         .animation(reduceMotion ? nil : (isHovered ? .easeOut(duration: 0.16) : .easeOut(duration: 0.1)), value: isHovered)
         .onHover { isHovered = $0 }
-        // Frame reported to the marquee cache, in viewport coordinates
-        // (same space as the rubber band); fires on layout changes only.
+        // Keyboard navigation and card drags use viewport coordinates.
+        // MarqueeCardFrame tracks selection separately in content coordinates.
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .named("gridArea"))
         } action: { frame in

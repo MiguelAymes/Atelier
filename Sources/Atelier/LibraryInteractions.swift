@@ -15,6 +15,26 @@ import SwiftUI
     }
 }
 
+struct MarqueeCardFrame: ViewModifier {
+    let id: UUID
+    let store: CardFrameStore
+    @State private var lastFrame: CGRect?
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("gridContent")) } action: { frame in
+                lastFrame = frame
+                store.marqueeFrames[id] = frame
+            }
+            // LazyVGrid can bring a card back at the same content coordinates
+            // without firing onGeometryChange again. Restore its hit area.
+            .onAppear {
+                if let lastFrame { store.marqueeFrames[id] = lastFrame }
+            }
+            .onDisappear { store.marqueeFrames.removeValue(forKey: id) }
+    }
+}
+
 struct LibraryUndoAction: Identifiable {
     let id = UUID()
     let title: String
