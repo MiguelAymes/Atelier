@@ -435,7 +435,7 @@ struct LibraryView: View {
                 }
             }
             if model.activeAssets.isEmpty {
-                Text("Sorted as you collect").font(.system(size: 11)).foregroundStyle(palette.secondary)
+                Text("Sorted as you collect").font(.panelBody).foregroundStyle(palette.secondary)
                     .padding(.horizontal, 14).padding(.vertical, 5)
             }
         }
@@ -454,7 +454,7 @@ struct LibraryView: View {
             if model.folders.isEmpty {
                 Button { model.presentNewFolder = true } label: {
                     Label("Create your first folder", systemImage: "folder.badge.plus")
-                        .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                        .font(.panelBody).foregroundStyle(palette.secondary)
                 }.buttonStyle(PressScale()).padding(.horizontal, 14).padding(.vertical, 8)
             }
             ForEach(model.folders) { folder in
@@ -545,7 +545,7 @@ struct LibraryView: View {
                 Image(systemName: "sparkle.magnifyingglass").font(.system(size: 13)).frame(width: 17)
                 Text(folder.name).font(.system(size: 12)).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(model.count(forSmart: folder).formatted()).font(.system(size: 10, design: .monospaced))
+                Text(model.count(forSmart: folder).formatted()).font(.panelCount)
                     .foregroundStyle(palette.secondary)
             }.padding(.horizontal, 13).padding(.vertical, 10)
                 .background(palette.selected.opacity(0.18), in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
@@ -568,7 +568,7 @@ struct LibraryView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Atelier").font(.system(size: 24, weight: .medium, design: .serif)).tracking(-0.8)
-                    Text("A place for ideas").font(.system(size: 11)).foregroundStyle(palette.secondary)
+                    Text("A place for ideas").font(.panelBody).foregroundStyle(palette.secondary)
                 }
             }
             .padding(.horizontal, 23).padding(.top, 48).padding(.bottom, 35)
@@ -584,7 +584,7 @@ struct LibraryView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         EyebrowLabel("ON THIS MAC")
                         Text("\(model.assets.count) assets · \(ByteCountFormatter.string(fromByteCount: model.assets.reduce(0) { $0 + $1.byteCount }, countStyle: .file))")
-                            .font(.system(size: 10)).foregroundStyle(palette.secondary)
+                            .font(.panelCount).foregroundStyle(palette.secondary)
                     }
                     Spacer()
                     Image(systemName: "arrow.up.right").font(.system(size: 10))
@@ -614,7 +614,7 @@ struct LibraryView: View {
                                     Text(tag).lineLimit(1)
                                     Image(systemName: "xmark.circle.fill").font(.system(size: 11))
                                 }
-                                .font(.system(size: 11)).padding(.horizontal, 9).padding(.vertical, 4)
+                                .font(.panelBody).padding(.horizontal, 9).padding(.vertical, 4)
                                 .background(palette.accent.opacity(0.22), in: Capsule())
                                 .overlay(Capsule().stroke(palette.accent.opacity(0.55)))
                             }
@@ -665,7 +665,7 @@ struct LibraryView: View {
                     Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(palette.secondary) }
                         .buttonStyle(PressScale()).accessibilityLabel("Clear search")
                 } else {
-                    Text("⌘ F").font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary)
+                    Text("⌘ F").font(.panelCount).foregroundStyle(palette.secondary)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 11)
@@ -1118,7 +1118,7 @@ struct LibraryView: View {
             Text("Save Smart Folder").font(.system(size: 16, weight: .medium))
             TextField("Name", text: $saveSmartFolderName).textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
             Text("Snapshots the current search, tags, type, color, and rating filters into the sidebar.")
-                .font(.system(size: 10)).foregroundStyle(palette.secondary)
+                .font(.panelFootnote).foregroundStyle(palette.secondary)
             HStack {
                 Button("Cancel", role: .cancel) { presentSaveSmart = false }.keyboardShortcut(.cancelAction)
                 Button("Save") {
@@ -1137,7 +1137,7 @@ struct LibraryView: View {
             HStack(spacing: 6) {
                 ForEach(LibraryModel.renameTokens, id: \.0) { token, description in
                     Button(token) { renamePattern += token }
-                        .buttonStyle(.borderless).font(.system(size: 10, design: .monospaced))
+                        .buttonStyle(.borderless).font(.panelCount)
                         .help(description)
                 }
             }
@@ -1158,7 +1158,7 @@ struct LibraryView: View {
             let preview = model.renderedRename(renamePattern, for: first, index: 0)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Preview").font(.system(size: 10, weight: .medium)).foregroundStyle(palette.secondary)
-                Text(first.name).font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary)
+                Text(first.name).font(.panelCount).foregroundStyle(palette.secondary)
                 Text("→  \(preview.isEmpty ? "(empty)" : preview)").font(.system(size: 11, design: .monospaced))
             }
         }
@@ -1167,7 +1167,7 @@ struct LibraryView: View {
     private func filterTagChip(_ tag: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "number").font(.system(size: 10))
-            Text(tag).font(.system(size: 10)).lineLimit(1)
+            Text(tag).font(.panelFootnote).lineLimit(1)
             Button { model.toggleTag(tag) } label: {
                 Image(systemName: "xmark").font(.system(size: 7, weight: .bold))
             }
@@ -1283,7 +1283,7 @@ struct LibraryView: View {
                 .accessibilityLabel("Move selected to Trash")
             }
         }
-        .buttonStyle(.borderless).font(.system(size: 11))
+        .buttonStyle(.borderless).font(.panelBody)
     }
 
     @ViewBuilder private var selectionCommands: some View {
@@ -1320,7 +1320,7 @@ struct LibraryView: View {
             if model.scope == .all && model.query.isEmpty && model.kind == nil && !model.colorFilterActive {
                 Button("Choose files to import") { model.chooseImport() }
                     .buttonStyle(.bordered).controlSize(.large).padding(.top, 6).disabled(model.isImporting)
-                Text("Or drop files and folders anywhere here").font(.system(size: 10)).foregroundStyle(palette.secondary)
+                Text("Or drop files and folders anywhere here").font(.panelFootnote).foregroundStyle(palette.secondary)
             } else if !model.query.isEmpty || model.kind != nil || model.colorFilterActive {
                 Button("Clear filters") { clearAllFilters() }.buttonStyle(.bordered)
             }
@@ -1358,7 +1358,7 @@ struct LibraryView: View {
             HStack(spacing: 8) {
                 StatusIndicator(state: model.feedbackState)
                 Text(model.isImporting ? model.status : model.isOrganizing ? model.organizingStatus : !model.operationMessage.isEmpty ? model.operationMessage : model.selectedIDs.isEmpty ? model.status : "\(model.selectedIDs.count) selected · Space to preview")
-                    .font(.system(size: 10)).lineLimit(1).foregroundStyle(palette.secondary)
+                    .font(.panelFootnote).lineLimit(1).foregroundStyle(palette.secondary)
                 if model.feedbackState == .failure, let retry = model.retryOperation {
                     Button("Retry", action: retry).buttonStyle(PressScale()).font(.panelBody).foregroundStyle(palette.accent)
                 }
@@ -1630,7 +1630,7 @@ struct LibraryView: View {
                     switchDisplayMode(to: mode)
                 } label: {
                     Image(systemName: mode == .grid ? "square.grid.2x2" : "list.bullet")
-                        .font(.system(size: 11))
+                        .font(.panelBody)
                         .foregroundStyle(model.displayMode == mode ? palette.ink : palette.secondary)
                         .frame(width: 26, height: 22)
                         .background {
@@ -1908,7 +1908,7 @@ private struct TagRow: View {
                 Image(systemName: selected ? "number.circle.fill" : "number").font(.system(size: 13)).frame(width: 17)
                 Text(label).font(.system(size: 12, weight: selected ? .medium : .regular)).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(model.count(for: .tag(label)).formatted()).font(.system(size: 10, design: .monospaced))
+                Text(model.count(for: .tag(label)).formatted()).font(.panelCount)
                     .foregroundStyle(palette.secondary)
             }.padding(.horizontal, 13).padding(.vertical, 10)
                 .background(background, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
@@ -1957,7 +1957,7 @@ private struct NavigationRow: View {
                 Image(systemName: symbol).font(.system(size: 13, weight: .regular)).frame(width: 17)
                 Text(label).font(.system(size: 12, weight: model.scope == scope ? .medium : .regular)).lineLimit(1)
                 Spacer(minLength: 4)
-                Text(model.count(for: scope).formatted()).font(.system(size: 10, design: .monospaced))
+                Text(model.count(for: scope).formatted()).font(.panelCount)
                     .foregroundStyle(palette.secondary)
             }.padding(.horizontal, 13).padding(.vertical, 10)
                 .background(background, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
@@ -2147,7 +2147,7 @@ struct AssetCard: View, Equatable {
                 }
                 if stackCount > 1 {
                     Label("\(stackCount)", systemImage: "square.stack.fill")
-                        .font(.system(size: 10)).padding(6).background(.regularMaterial, in: Capsule())
+                        .font(.panelCount).padding(6).background(.regularMaterial, in: Capsule())
                         .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
                 if asset.sourceMissing == true {
@@ -2240,7 +2240,7 @@ struct AssetListRow: View {
                 .modifier(ZoomMatch(namespace: zoomNamespace, id: asset.id, active: zoomed))
             VStack(alignment: .leading, spacing: 4) {
                 Text(asset.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Text(asset.originalName).font(.system(size: 10)).foregroundStyle(palette.secondary).lineLimit(1)
+                Text(asset.originalName).font(.panelCount).foregroundStyle(palette.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if analysisState != .idle {
@@ -2254,7 +2254,7 @@ struct AssetListRow: View {
             Text(asset.added.formatted(date: .abbreviated, time: .omitted))
                 .frame(width: 95, alignment: .trailing)
         }
-        .font(.system(size: 10))
+        .font(.panelFootnote)
         .foregroundStyle(palette.ink)
         .padding(.horizontal, 6).frame(height: 64)
         .background(selected ? palette.selected.opacity(0.65) : isHovered ? palette.selected.opacity(0.3) : .clear,
@@ -2403,7 +2403,7 @@ struct ThumbnailView: View {
                 } else {
                     VStack(spacing: 12) {
                         Image(systemName: asset.kind.symbol).font(.system(size: 34, weight: .ultraLight))
-                        Text(asset.fileExtension).font(.system(size: 10, design: .monospaced)).tracking(2)
+                        Text(asset.fileExtension).font(.panelCount).tracking(2)
                     }.foregroundStyle(palette.secondary)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                 }

@@ -256,7 +256,7 @@ struct PaletteSwatch: View {
         .buttonStyle(PressScale())
         .overlay(alignment: .top) {
             if hovered {
-                Text(hex.uppercased()).font(.system(size: 9, design: .monospaced))
+                Text(hex.uppercased()).font(.panelCount)
                     .foregroundStyle(palette.ink).padding(.horizontal, 5).padding(.vertical, 3)
                     .background(palette.elevated, in: RoundedRectangle(cornerRadius: 4))
                     .fixedSize().offset(y: -24).allowsHitTesting(false)

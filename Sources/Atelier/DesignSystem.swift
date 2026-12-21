@@ -3,6 +3,9 @@ import SwiftUI
 /// Panel design tokens: the type ramp, layout metrics, and the shared field
 /// treatment used by the inspector and sidebars. Hierarchy lives here so it
 /// is encoded once, not re-litigated per view.
+/// Uses Apple's system fonts throughout, with system serif display headings.
+/// Reading text stays at 10 pt or above; larger reading styles stay larger.
+/// Small control glyphs and the compact A–Z navigation index are exceptions.
 extension Font {
     /// Section headers in panels: 10 pt semibold, tracked caps.
     static let panelEyebrow = Font.system(size: 10, weight: .semibold)

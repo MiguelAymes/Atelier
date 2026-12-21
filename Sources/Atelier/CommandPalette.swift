@@ -71,7 +71,7 @@ struct CommandPalette: View {
             .padding(14)
             Rectangle().fill(palette.line).frame(height: 1)
             if matches.isEmpty {
-                Text("No matching commands").font(.system(size: 11)).foregroundStyle(palette.secondary)
+                Text("No matching commands").font(.panelBody).foregroundStyle(palette.secondary)
                     .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 22)
             } else {
                 ScrollView {

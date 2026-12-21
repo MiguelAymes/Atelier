@@ -93,7 +93,7 @@ struct AutomationSettingsView: View {
                             set: { draft.copyImports = $0 }
                         ))
                         Text("Off: imports reference the files where they are — nothing is duplicated, and deleting an asset never touches the original. On: files are copied into the library folder, so it stays self-contained.")
-                            .font(.system(size: 10)).foregroundStyle(palette.secondary).fixedSize(horizontal: false, vertical: true)
+                            .font(.panelFootnote).foregroundStyle(palette.secondary).fixedSize(horizontal: false, vertical: true)
                         ThumbnailStorageView(model: model)
                     }
                     Divider()
@@ -107,9 +107,9 @@ struct AutomationSettingsView: View {
                         else if draft.engine == .ollama { ollamaControls }
                         else {
                             Text("Apple Vision detects subjects and readable text. Descriptions are factual recognition summaries; custom instructions require a language model.")
-                                .font(.system(size: 11)).foregroundStyle(palette.secondary).lineSpacing(3)
+                                .font(.panelBody).foregroundStyle(palette.secondary).lineSpacing(3)
                         }
-                        if !connectionStatus.isEmpty { Text(connectionStatus).font(.system(size: 11)).foregroundStyle(palette.secondary).textSelection(.enabled) }
+                        if !connectionStatus.isEmpty { Text(connectionStatus).font(.panelBody).foregroundStyle(palette.secondary).textSelection(.enabled) }
                     }
                     Divider()
                     VStack(alignment: .leading, spacing: 18) {
@@ -152,7 +152,7 @@ struct AutomationSettingsView: View {
                             Text(draft.engine == .appleVision
                                  ? "Built-in recognition suggests names from detected subjects. Naming instructions require a language model."
                                  : "Used when you click Suggest with AI in an image’s inspector. The original filename stays the same.")
-                                .font(.system(size: 10)).foregroundStyle(palette.secondary)
+                                .font(.panelFootnote).foregroundStyle(palette.secondary)
                         }
                     }
                     Divider()
@@ -215,10 +215,10 @@ struct AutomationSettingsView: View {
                             }
                         }
                         if !categoryNotice.isEmpty {
-                            Text(categoryNotice).font(.system(size: 10)).foregroundStyle(.red)
+                            Text(categoryNotice).font(.panelFootnote).foregroundStyle(.red)
                         }
                         Text("The model chooses from these categories. Rename inline, drag to reorder, or delete. Saving moves assets from deleted categories to Uncategorized; renames carry their assets over.")
-                            .font(.system(size: 10)).foregroundStyle(palette.secondary)
+                            .font(.panelFootnote).foregroundStyle(palette.secondary)
                     }
                     .alert("Delete category?", isPresented: Binding(
                         get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
@@ -233,7 +233,7 @@ struct AutomationSettingsView: View {
                         Text("“\(name)” is used by \(assetCount(for: name)) \(assetCount(for: name) == 1 ? "asset" : "assets"). Saving will move \(assetCount(for: name) == 1 ? "it" : "them") to Uncategorized.")
                     }
                     Text("Existing notes and hand-written descriptions are preserved. Organizing existing assets starts from the Organize menu.")
-                        .font(.system(size: 10)).foregroundStyle(palette.secondary)
+                        .font(.panelFootnote).foregroundStyle(palette.secondary)
                 }.padding(.trailing, 4)
             }.frame(maxHeight: 600)
             Divider()
@@ -245,7 +245,7 @@ struct AutomationSettingsView: View {
                     }
                     categoryNotice = ""
                 }
-                    .buttonStyle(.link).font(.system(size: 11))
+                    .buttonStyle(.link).font(.panelBody)
                 Spacer()
                 Button("Cancel", role: .cancel) {
                     login.cancel()
@@ -301,9 +301,9 @@ struct AutomationSettingsView: View {
                     if selectedAccount?.signedIn == true { Button("Sign out") { signOut() } }
                 }
             }
-            if !login.status.isEmpty { Text(login.status).font(.system(size: 11)).foregroundStyle(palette.secondary) }
+            if !login.status.isEmpty { Text(login.status).font(.panelBody).foregroundStyle(palette.secondary) }
             Text("Your browser handles sign-in and consent. Eligible ChatGPT plan usage follows your account’s limits; signing in alone does not authorize image processing.")
-                .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                .font(.panelBody).foregroundStyle(palette.secondary)
             HStack {
                 TextField("Model from your ChatGPT catalog", text: Binding(get: { draft.chatGPTModel ?? "" }, set: { draft.chatGPTModel = $0 }))
                     .textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
@@ -315,8 +315,8 @@ struct AutomationSettingsView: View {
             }
             Toggle("Allow image previews and organization instructions to be sent to OpenAI", isOn: Binding(
                 get: { draft.allowChatGPTImageUploads == true }, set: { draft.allowChatGPTImageUploads = $0 }))
-                .font(.system(size: 11))
-            Link("Manage ChatGPT usage and limits", destination: URL(string: "https://chatgpt.com/settings/usage")!).font(.system(size: 11))
+                .font(.panelBody)
+            Link("Manage ChatGPT usage and limits", destination: URL(string: "https://chatgpt.com/settings/usage")!).font(.panelBody)
         }
     }
 
@@ -340,18 +340,18 @@ struct AutomationSettingsView: View {
             if draft.engine == .anthropic {
                 TextField("Workspace ID, if your key requires one", text: connection.workspaceID).textFieldStyle(.plain).inspectorField(fill: palette.sidebar)
             }
-            Toggle("Allow image previews and instructions to be sent to \(destinationName)", isOn: uploadsAllowed).font(.system(size: 11))
+            Toggle("Allow image previews and instructions to be sent to \(destinationName)", isOn: uploadsAllowed).font(.panelBody)
             Text("API keys are stored in macOS Keychain. Requests use your provider’s API account and may incur API charges. The connection check lists models without uploading images.")
-                .font(.system(size: 11)).foregroundStyle(palette.secondary)
+                .font(.panelBody).foregroundStyle(palette.secondary)
             HStack {
                 if draft.engine == .openAI { Link("Get an OpenAI API key", destination: URL(string: "https://platform.openai.com/api-keys")!) }
                 if draft.engine == .anthropic {
                     Link("Get a Claude API key", destination: URL(string: "https://platform.claude.com/settings/keys")!)
                 }
-            }.font(.system(size: 11))
+            }.font(.panelBody)
             if draft.engine == .anthropic {
                 Text("Claude.ai subscription login is not offered to third-party apps. Use a Claude API key for this connection.")
-                    .font(.system(size: 10)).foregroundStyle(palette.secondary)
+                    .font(.panelFootnote).foregroundStyle(palette.secondary)
             }
         }
     }
@@ -365,7 +365,7 @@ struct AutomationSettingsView: View {
                 if !installedModels.isEmpty { Menu("Installed") { ForEach(installedModels, id: \.self) { name in Button(name) { draft.model = name; connectionStatus = "" } } } }
                 Button(checking ? "Checking…" : "Check model") { checkOllama() }.disabled(checking)
             }
-            Text("Ollama must be running with an image-capable local model. Images stay on this Mac.").font(.system(size: 11)).foregroundStyle(palette.secondary)
+            Text("Ollama must be running with an image-capable local model. Images stay on this Mac.").font(.panelBody).foregroundStyle(palette.secondary)
         }
     }
 
@@ -381,7 +381,7 @@ struct AutomationSettingsView: View {
                 .overlay(RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous).stroke(palette.line))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 11, weight: .medium))
-                Text(description).font(.system(size: 10)).foregroundStyle(palette.secondary)
+                Text(description).font(.panelFootnote).foregroundStyle(palette.secondary)
             }
             Spacer()
             ColorPicker(title, selection: Binding(
@@ -396,7 +396,7 @@ struct AutomationSettingsView: View {
             .frame(width: 88).padding(6)
             .background(palette.sidebar, in: RoundedRectangle(cornerRadius: PanelMetrics.cornerField, style: .continuous))
             Button("Reset") { selection.wrappedValue = nil }
-                .buttonStyle(.link).font(.system(size: 10))
+                .buttonStyle(.link).font(.panelFootnote)
                 .help("Back to \(defaultHex)")
         }
     }

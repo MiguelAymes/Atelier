@@ -29,6 +29,7 @@ struct InspectorView: View {
             }
         }
         .frame(maxHeight: .infinity)
+        .font(.panelBody)
         .background(palette.sidebar)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.selectedAsset?.id)
     }
@@ -38,7 +39,7 @@ struct InspectorView: View {
             Spacer()
             VStack(spacing: 14) {
                 Image(systemName: "rectangle.and.text.magnifyingglass").font(.system(size: 29, weight: .ultraLight)).foregroundStyle(palette.accent)
-                Text("The details make the difference.").font(.system(size: 20, design: .serif)).multilineTextAlignment(.center)
+                Text("The details make the difference.").font(.panelDisplay).multilineTextAlignment(.center)
                 Text("Select an asset to see its details,\nadd tags, and leave a note.")
                     .font(.panelBody).foregroundStyle(palette.secondary).multilineTextAlignment(.center).lineSpacing(4)
             }.padding(25)
@@ -74,7 +75,7 @@ struct InspectorView: View {
                         }
                     }
                 }
-                Text("\(model.selectedIDs.count) assets").font(.system(size: 25, design: .serif))
+                Text("\(model.selectedIDs.count) assets").font(.panelDisplay).monospacedDigit()
                 Text("⌘-click to select individual assets.\n⇧-click to select a range.")
                     .font(.panelBody).foregroundStyle(palette.secondary).lineSpacing(4)
                 if model.scope != .trash {
@@ -186,6 +187,7 @@ struct AssetInspector: View {
             .padding(.horizontal, PanelMetrics.margin)
             .padding(.bottom, 24)
         }
+        .font(.panelBody)
         .onChange(of: notes) { _, _ in commit(.notes) }
         .onChange(of: name) { _, _ in commit(.name) }
         .onChange(of: descriptionText) { _, _ in commit(.caption) }

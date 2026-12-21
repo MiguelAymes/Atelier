@@ -48,7 +48,7 @@ struct TourView: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(current.title).font(.system(size: 19, weight: .regular, design: .serif)).foregroundStyle(palette.ink)
+            Text(current.title).font(.panelDisplay).foregroundStyle(palette.ink)
             Text(current.body).font(.system(size: 12)).foregroundStyle(palette.secondary).lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
@@ -61,7 +61,7 @@ struct TourView: View {
                 .accessibilityLabel("Step \(step + 1) of \(Self.steps.count)")
                 Spacer()
                 Button("Skip Intro", role: .cancel) { done() }
-                    .buttonStyle(.link).font(.system(size: 11)).foregroundStyle(palette.secondary)
+                    .buttonStyle(.link).font(.panelBody).foregroundStyle(palette.secondary)
                 Button(step == Self.steps.count - 1 ? "Get Started" : "Next") { advance() }
                     .buttonStyle(.borderedProminent).controlSize(.small)
             }

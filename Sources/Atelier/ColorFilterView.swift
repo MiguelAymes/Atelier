@@ -88,13 +88,13 @@ struct ColorSearchMenu: View {
                 ), supportsOpacity: false).labelsHidden()
             }
             if model.colorFilterGrayscale {
-                Text("Grayscale images").font(.system(size: 10)).foregroundStyle(palette.secondary)
+                Text("Grayscale images").font(.panelFootnote).foregroundStyle(palette.secondary)
             } else if model.colorFilterHex != nil {
                 HStack(spacing: 10) {
-                    Text("Accuracy").font(.system(size: 10)).foregroundStyle(palette.secondary)
+                    Text("Accuracy").font(.panelFootnote).foregroundStyle(palette.secondary)
                     Slider(value: accuracyBinding, in: 5...40).controlSize(.mini)
                     Text(model.colorAccuracy.formatted())
-                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(palette.secondary).frame(width: 18)
+                        .font(.panelCount).foregroundStyle(palette.secondary).frame(width: 18)
                 }
             }
         }

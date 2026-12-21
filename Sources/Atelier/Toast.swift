@@ -19,7 +19,7 @@ struct ToastView: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Text(toast.text).font(.system(size: 11)).foregroundStyle(palette.ink).lineLimit(2)
+            Text(toast.text).font(.panelBody).foregroundStyle(palette.ink).lineLimit(2)
             if let actionTitle = toast.actionTitle {
                 TimelineView(.periodic(from: toast.createdAt, by: 0.25)) { context in
                     Circle().trim(from: 0, to: max(0, 1 - context.date.timeIntervalSince(toast.createdAt) / 8))
